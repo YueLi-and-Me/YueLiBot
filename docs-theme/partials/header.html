@@ -1,0 +1,61 @@
+{#-
+  页头：头像与站名、顶层标签、搜索、昼夜切换、GitHub，排在同一行。
+
+  标签栏必须保留 data-md-component="tabs"，并在 zensical.toml 里开启
+  navigation.tabs.sticky：
+  - 现象：标签挪进页头后，如果没开 sticky，站内跳转时当前标签的高亮停在上一页。
+  - 原因：即时导航（navigation.instant）只替换一组固定的组件，标签栏只有在 sticky
+    模式下才在替换清单里。
+  - 后果：去掉 sticky 或改掉组件名，高亮会在站内跳转后失效，只有整页刷新才对。
+
+  搜索、调色板、仓库链接直接引用主题自带的局部模板，行为与默认主题一致，
+  这里只调整排列位置，外观由 stylesheets/extra.css 负责。
+-#}
+{% import "partials/tabs-item.html" as item with context %}
+<header class="md-header yl-header" data-md-component="header">
+  <nav class="md-header__inner md-grid yl-header__inner" aria-label="{{ lang.t('header') }}">
+    <label class="md-header__button md-icon yl-header__menu" for="__drawer" aria-label="{{ lang.t('nav') }}">
+      {% set icon = config.theme.icon.menu or "material/menu" %}
+      {% include ".icons/" ~ icon ~ ".svg" %}
+    </label>
+    <a href="{{ config.extra.homepage | d(nav.homepage.url, true) | url }}" class="yl-brand" aria-label="{{ config.site_name }}" data-md-component="logo">
+      <img class="yl-brand__face" src="{{ 'images/faces/neutral.webp' | url }}" alt="" width="32" height="32">
+      <span class="yl-brand__name">月璃</span>
+      <span class="yl-brand__sub">文档</span>
+    </a>
+    {% if "navigation.tabs" in features %}
+      <div class="md-tabs yl-tabs" data-md-component="tabs" aria-label="{{ lang.t('tabs') }}">
+        <ul class="md-tabs__list">
+          {% for nav_item in nav.items %}
+            {{ item.render(nav_item) }}
+          {% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+    <div class="yl-header__tools">
+      {% if "search" in config.plugins %}
+        {% set search = config.plugins["search"] | attr("config") %}
+        {% if search.enabled %}
+          <label class="md-header__button md-icon" for="__search" aria-label="{{ lang.t('search') }}">
+            {% set icon = config.theme.icon.search or "material/magnify" %}
+            {% include ".icons/" ~ icon ~ ".svg" %}
+          </label>
+          {% include "partials/search.html" %}
+        {% endif %}
+      {% endif %}
+      {% if config.theme.palette %}
+        {% if not config.theme.palette is mapping %}
+          {% include "partials/palette.html" %}
+        {% endif %}
+      {% endif %}
+      {% if not config.theme.palette is mapping %}
+        {% include "partials/javascripts/palette.html" %}
+      {% endif %}
+      {% if config.repo_url %}
+        <a href="{{ config.repo_url }}" class="md-header__button md-icon yl-header__repo" title="GitHub 仓库" aria-label="GitHub 仓库">
+          {% include ".icons/fontawesome/brands/github.svg" %}
+        </a>
+      {% endif %}
+    </div>
+  </nav>
+</header>

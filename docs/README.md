@@ -1,140 +1,66 @@
-# 月璃 · 文档
+---
+template: home.html
+title: 首页
+hide:
+  - navigation
+  - toc
+hero:
+  title: 月璃
+  tagline: 一个由 LLM 驱动的赛博群友
+  badge:
+    tag: 0.3.0
+    text: 插件市场上线了
+    link: https://github.com/YueLi-and-Me/YueLiBot/releases
+  actions:
+    - text: 快速上手
+      link: manual/
+    - text: 开发手册
+      link: dev/architecture/overview/
+    - text: GitHub
+      link: https://github.com/YueLi-and-Me/YueLiBot
+---
 
-<img class="yueli-hero" src="images/yueli.webp" alt="月璃" width="200">
+<div class="yl-band" markdown>
+<div class="yl-split" markdown>
+<div markdown>
 
-月璃是一台装在你自己机器上的程序：装好之后她跑在你本地，记忆存在你自己的硬盘里。
-这份文档分两套——**[用户手册](#用户手册)** 讲怎么装、怎么配、怎么用；
-**[开发手册](#开发手册)** 讲代码怎么组织、要改哪里。
+## 像群里的一个人
 
-## 从这三处开始
+她在群里聊天更像一个普通群友，而不是有问必答的助手。
 
-<div class="grid cards" markdown>
-
--   :material-rocket-launch:{ .lg .middle } **第一次装**
-
-    ---
-
-    环境够不够、去哪儿下、装完怎么跑起来，一条直线走完。
-
-    [:octicons-arrow-right-24: 用户手册首页](manual/index.md)
-
--   :material-robot-happy:{ .lg .middle } **把安装交给 AI**
-
-    ---
-
-    不想敲命令，就把这一页发给你的 AI，由它查环境、装依赖、改配置。
-
-    [安装规格](manual/ai-install.md)
-
--   :material-connection:{ .lg .middle } **接到 QQ**
-
-    ---
-
-    协议端选 NapCat 还是 SnowLuma，白名单怎么配，为什么 @ 了不回。
-
-    [:octicons-arrow-right-24: 接入总览](manual/adapters/index.md)
-
+<div class="yl-feats">
+<div class="yl-feat"><span class="yl-feat__icon"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-brain" viewBox="0 0 24 24"><path d="M12 18V5M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5"/><path d="M17.997 5.125a4 4 0 0 1 2.526 5.77"/><path d="M18 18a4 4 0 0 0 2-7.464"/><path d="M19.967 17.483A4 4 0 1 1 12 18a4 4 0 1 1-7.967-.517"/><path d="M6 18a4 4 0 0 1-2-7.464"/><path d="M6.003 5.125a4 4 0 0 0-2.526 5.77"/></svg></span><div class="yl-feat__text"><strong>记得你的喜好</strong><span>长期记忆结合人物画像对每位群友都有自己的印象</span></div></div>
+<div class="yl-feat"><span class="yl-feat__icon"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></span><div class="yl-feat__text"><strong>有自己的作息</strong><span>有自己的安排日程，会熬夜也会睡懒觉</span></div></div>
+<div class="yl-feat"><span class="yl-feat__icon"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-message-circle" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/></svg></span><div class="yl-feat__text"><strong>看时机说话</strong><span>思考上下文进行决策，自主把控发言时机</span></div></div>
+<div class="yl-feat"><span class="yl-feat__icon"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg></span><div class="yl-feat__text"><strong>跟群友学说话</strong><span>通过不断学习群友的说话方式，像人类一样不断成长</span></div></div>
 </div>
 
----
+</div>
+<div markdown>
 
-## 用户手册
+<figure class="yl-chat">
+<figcaption><span>群聊</span></figcaption>
+<div class="yl-chat__body">
+<div class="yl-msg"><span class="yl-msg__ava"></span><span class="yl-msg__text">机械革命品控好吗</span></div>
+<div class="yl-msg yl-msg--her"><img class="yl-msg__ava" src="images/faces/soft.webp" alt="月璃"><span class="yl-msg__text">看脸吧，新品刚出偶尔有小毛病，不过有自己工厂</span></div>
+<div class="yl-msg yl-msg--her"><span class="yl-msg__ava yl-msg__ava--gap"></span><span class="yl-msg__text">你可以问问我哥，他两台都是鸡哥的</span></div>
+<div class="yl-msg"><span class="yl-msg__ava"></span><span class="yl-msg__text">主要是联想拯救者有点太贵了，我看鸡哥不错</span></div>
+<div class="yl-msg yl-msg--her"><img class="yl-msg__ava" src="images/faces/smile.webp" alt="月璃"><span class="yl-msg__text">拯救者溢价确实高</span></div>
+<div class="yl-msg yl-msg--her"><span class="yl-msg__ava yl-msg__ava--gap"></span><span class="yl-msg__text">鸡哥性价比是行，就是买回来记得好好验机…</span></div>
+</div>
+</figure>
 
-### 安装与部署
+</div>
+</div>
+</div>
 
-| 文档 | 内容 |
-| :--- | :--- |
-| [手册首页](manual/index.md) | **新手从这里开始**：三条路线怎么选，各自要走哪几页 |
-| [把安装交给 AI](manual/ai-install.md) | 交给 AI 执行的安装规格：硬约束、完成判据、出错判定表 |
-| [环境要求](manual/deployment/requirements.md) | 系统、Python、Node、磁盘、内存、网络，以及要准备的两个账号 |
-| [下载与安装](manual/deployment/install.md) | 装 uv、拿代码、`uv sync`、可选的前端构建 |
-| [第一次启动与配置](manual/deployment/first-run.md) | 同意协议、生成配置、填 API Key、看到面板 |
-| [桌面桌宠](manual/deployment/windows.md) | 前端构建、托盘各项、拖动穿透、开机自启与退出边界 |
-| [无头部署](manual/deployment/headless.md) | 服务器上只跑 QQ 与面板，含 systemd 单元与 SSH 隧道 |
-| [升级与回退](manual/deployment/upgrade.md) | 配置版本升级、数据库迁移与备份、回退旧库 |
+## 从这里开始
 
-### 配置
-
-| 文档 | 内容 |
-| :--- | :--- |
-| [配置总览](manual/configuration/index.md) | 五份 TOML 的分工、单向引用链、配置模板在哪 |
-| [bot.toml](manual/configuration/bot.md) | 名字与别名、用户关系、人格提示词、会话记忆、群聊触发、桌宠开关 |
-| [models.toml](manual/configuration/models.md) | 模型目录、任务分档、挑选策略、超时、思考开关 |
-| [providers.toml](manual/configuration/providers.md) | 厂商条目、预设标识与地址、鉴权、超时与重试 |
-| [features.toml](manual/configuration/features.md) | 语音、视觉与感知出口、向量召回、反馈纠错、表情包库 |
-| [适配器配置](manual/configuration/adapter.md) | `adapter.toml` 与插件目录下的 `config.toml` |
-
-### 功能
-
-| 文档 | 内容 |
-| :--- | :--- |
-| [功能总览](manual/features/index.md) | 哪些默认开、哪些要显式打开、彼此的依赖 |
-| [记忆](manual/features/memory.md) | 她记住什么、怎么召回、会忘掉什么、你怎么查和改 |
-| [表达方式与黑话](manual/features/expression-jargon.md) | 学什么、从哪学、怎么审核与撤销 |
-| [表情包](manual/features/emoji.md) | 收录、语义标签、发送配额与内容审核 |
-| [主动搭话](manual/features/proactive.md) | 什么时候会主动开口、怎么调频率、怎么关 |
-| [人格与状态](manual/features/persona.md) | 好感度按人漂移，精力与心情如何影响表达 |
-| [日程与睡眠](manual/features/schedule.md) | 一天的节奏怎么生成、睡着时什么能叫醒她 |
-| [屏幕感知](manual/features/perception.md) | 两个正交开关、各出口的开放范围 |
-| [生图管线](manual/features/sprite.md) | 从一张参考图跑出整套角色素材 |
-
-### 接入 QQ
-
-| 文档 | 内容 |
-| :--- | :--- |
-| [接入总览](manual/adapters/index.md) | 协议端怎么选、去哪儿下载、两个 QQ 号的分工、白名单与点名 |
-| [NapCat](manual/adapters/napcat.md) | 装协议端、建正向 WebSocket、必改项、连不上的常见原因 |
-| [SnowLuma](manual/adapters/snowluma.md) | 同上，另含地址与容器的填法 |
-
-### 管理面板
-
-| 文档 | 内容 |
-| :--- | :--- |
-| [面板总览](manual/webui/index.md) | 怎么进、各页做什么、监听范围与鉴权 |
-| [会话观察](manual/webui/observe.md) | 阶段板、事件账本、提示词工作台、实时日志 |
-| [模型与厂商](manual/webui/models.md) | 厂商与模型目录、任务候选与采样参数 |
-| [插件市场](manual/webui/plugin-market.md) | 在面板里浏览、安装插件；也可以先去[插件商店](https://plugins.yuelibot.org/)看看有哪些 |
-| [人物与关系](manual/webui/persons.md) | 她记住的人、关系状态与事实 |
-| [黑话词表](manual/webui/jargon.md) | 学到的群内说法与命中情况 |
-| [表达方式](manual/webui/expressions.md) | 学到的说话方式与被选用次数 |
-| [记忆联想网络](manual/webui/memory-graph.md) | 记忆之间的边与扩散路径 |
-| [检索调优](manual/webui/retrieval-tuning.md) | 召回参数扫描与效果对照 |
-| [导入中心](manual/webui/import-center.md) | 资料入知识层、按批预览与撤销 |
-| [记忆管理](manual/webui/memory-manage.md) | 按人看事实、失效与取代、冲突裁决 |
-| [表情包库](manual/webui/emojis.md) | 目录与语义标签 |
-| [月璃设置](manual/webui/settings.md) | 五份 TOML 的读改存 |
-| [开发者命令](manual/webui/developer.md) | 聊天里可用的命令与通道开关 |
-
-### 出问题了
-
-[常见问题](manual/troubleshooting.md) —— 按症状查：启动、面板、模型调用、QQ、桌宠、数据。
-
----
-
-## 开发手册
-
-| 文档 | 内容 |
-| :--- | :--- |
-| [架构总览](dev/architecture/overview.md) | 分层、目录形状、进程关系与三条硬性边界 |
-| [一次回合的完整链路](dev/architecture/conversation-turn.md) | 从入站消息到出站气泡，中间经过哪些判定 |
-| [记忆系统](dev/architecture/memory.md) | 三层记忆、召回、遗忘曲线与联想扩散 |
-| [平台抽象与适配器](dev/architecture/platform-io.md) | 出口契约、适配器插件协议、消息归属解析 |
-| [可观测性](dev/architecture/observability.md) | 日志分层、事件账本、回合追踪与重放 |
-| [配置体系](dev/architecture/configuration.md) | 五份 TOML 的职责、交叉校验与版本升级 |
-
-按目录逐个说明职责、对外接口与依赖关系：
-[core/agent](dev/modules/core-agent.md) ·
-[core/memory](dev/modules/core-memory.md) ·
-[core/services](dev/modules/core-services.md) ·
-[core/db](dev/modules/core-db.md) ·
-[core/config](dev/modules/core-config.md) ·
-[core/platform_io](dev/modules/core-platform-io.md) ·
-[core/logging 与 observe](dev/modules/core-observability.md) ·
-[electron](dev/modules/electron.md) ·
-[webui](dev/modules/webui.md) ·
-[adapters](dev/modules/adapters.md) ·
-[scripts](dev/modules/scripts.md)
-
-开发流程：[开发与验证](dev/guide/testing.md) ·
-[写一个工具插件](dev/guide/plugins.md) ·
-[Electron 侧的三个坑](dev/guide/electron-pitfalls.md)
+<div class="yl-paths">
+<a class="yl-path" href="manual/"><strong>快速上手</strong><span>从下载到说上第一句话</span></a>
+<a class="yl-path" href="manual/adapters/"><strong>接到 QQ</strong><span>NapCat 或 SnowLuma，配好白名单</span></a>
+<a class="yl-path" href="manual/ai-install/"><strong>把安装交给 AI</strong><span>把一页说明发给你的 AI，让它来装</span></a>
+<a class="yl-path" href="manual/configuration/"><strong>人设与配置</strong><span>名字、性格、模型和群聊规则怎么改</span></a>
+<a class="yl-path" href="dev/guide/plugins/"><strong>写插件</strong><span>给她加新能力，上架插件商店</span></a>
+<a class="yl-path" href="manual/troubleshooting/"><strong>出问题了</strong><span>@ 了不回、启动报错，先看这里</span></a>
+</div>
