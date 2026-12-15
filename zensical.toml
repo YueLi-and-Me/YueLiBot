@@ -19,8 +19,10 @@ repo_name = "YueLi-and-Me/YueLiBot"
 # 每页的「编辑此页」固定指向 main：站点由 main 构建，dev 分支上的草稿不应成为公开入口。
 edit_uri = "edit/main/docs/"
 copyright = "月璃 YueLiBot 贡献者 · AGPL-3.0"
-# 站点自定义样式：配色、卡片悬停与进场动画。路径相对 docs_dir。
+# 站点自定义样式：配色、页头、正文组件与首页版式。路径相对 docs_dir。
 extra_css = ["stylesheets/extra.css"]
+# 首页群聊示例的逐条出场动画：滚动到示例区域时才播放。路径相对 docs_dir。
+extra_javascript = ["javascripts/home-chat.js"]
 
 # 导航显式声明，不走目录自动推断。
 #
@@ -145,6 +147,9 @@ features = [
   "navigation.sections",
   # 顶层三项（首页 / 用户手册 / 开发手册）做成横向标签，读者一眼分得清两套文档。
   "navigation.tabs",
+  # 标签栏被 docs-theme/partials/header.html 并进了页头；只有 sticky 模式下即时导航才会
+  # 在站内跳转时替换标签栏，去掉这一项会让当前标签的高亮停在上一页。
+  "navigation.tabs.sticky",
   "navigation.top",
   "navigation.tracking",
   "search.highlight",
@@ -155,6 +160,14 @@ features = [
 # 原图在 docs_dir 之外不会进入构建产物，这三张副本合计不到 150 KB。
 logo = "images/logo.png"
 favicon = "images/favicon.png"
+# 模板覆盖目录：页头、首页布局、正文页的字数与时长都在这里。放在 docs_dir 之外，
+# 模板本身不会被当成页面构建出来；改动它也要触发文档工作流，见 .github/workflows/docs.yml。
+custom_dir = "docs-theme"
+
+# 正文用 Noto Sans SC，代码用 JetBrains Mono，均由主题从 Google Fonts 加载。
+[project.theme.font]
+text = "Noto Sans SC"
+code = "JetBrains Mono"
 
 [[project.extra.social]]
 icon = "fontawesome/brands/github"

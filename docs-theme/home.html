@@ -1,0 +1,41 @@
+{#-
+  首页模板：去掉左右侧栏，整页宽排版。上半部分是首屏（标题、简介、按钮、立绘），
+  文案取自 docs/README.md 的 front matter；下半部分直接渲染 README.md 正文，
+  正文里用 md_in_html 写的区块由 stylesheets/extra.css 的 .yl-home 系列样式排版。
+
+  由 README.md 的 front matter「template: home.html」启用，其他页面不受影响。
+-#}
+{% extends "main.html" %}
+
+{% block site_nav %}{% endblock %}
+
+{% block container %}
+  {% set hero = page.meta.hero or {} %}
+  <div class="md-content yl-home" data-md-component="content">
+    <article class="md-content__inner md-typeset yl-home__inner">
+      <section class="yl-hero">
+        <div class="yl-hero__text">
+          {% if hero.badge %}
+            <a class="yl-badge" href="{{ hero.badge.link }}">
+              <span class="yl-badge__tag">{{ hero.badge.tag }}</span>{{ hero.badge.text }}
+            </a>
+          {% endif %}
+          <h1 class="yl-hero__title">{{ hero.title | d(config.site_name, true) }}</h1>
+          <p class="yl-hero__tagline">{{ hero.tagline }}</p>
+          {% if hero.lead %}<p class="yl-hero__lead">{{ hero.lead }}</p>{% endif %}
+          <div class="yl-hero__actions">
+            {% for action in hero.actions or [] %}
+              <a class="yl-btn {{ 'yl-btn--main' if loop.first else 'yl-btn--line' }}" href="{% if '://' in action.link %}{{ action.link }}{% else %}{{ action.link | url }}{% endif %}">{{ action.text }}</a>
+            {% endfor %}
+          </div>
+        </div>
+        <figure class="yl-hero__art">
+          <span class="yl-hero__disc" aria-hidden="true"></span>
+          <span class="yl-hero__dot" aria-hidden="true"></span>
+          <img src="{{ 'images/hero.webp' | url }}" alt="月璃：银白长发、猫耳，挂着耳机，穿蓝色开衫和黄格子裙" width="600" height="890">
+        </figure>
+      </section>
+      {{ page.content }}
+    </article>
+  </div>
+{% endblock %}

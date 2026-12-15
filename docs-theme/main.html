@@ -1,0 +1,13 @@
+{#-
+  文档站模板入口：在 Zensical 自带的 base.html 之上做两处调整。
+
+  1. 顶部标签栏并进页头（见 partials/header.html），这里把 base.html 原先放在页头下方
+     的标签栏区块清空，避免同一组标签渲染两遍。
+  2. 其余区块全部沿用主题默认实现；首页的整页布局在 home.html 里单独覆盖。
+
+  被 zensical.toml 的 theme.custom_dir 引用；各页面默认使用本模板，
+  front matter 写了 template: home.html 的页面改用 home.html。
+-#}
+{% extends "base.html" %}
+
+{% block tabs %}{% endblock %}

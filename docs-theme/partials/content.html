@@ -1,0 +1,27 @@
+{#-
+  正文区：在主题默认的正文模板上，于一级标题下方插入一行「字数 · 阅读时长」。
+
+  字数按去掉标签和空白后的字符数计，中文阅读速度按每分钟 400 字估算，不足一分钟按一分钟。
+  这只是给读者的量级提示，代码块也算在字数里，不追求精确。
+
+  一级标题由 Markdown 渲染在 page.content 里，所以按第一个 </h1> 切开再拼接；
+  页面没有一级标题时退回主题行为，由下面的分支补一个标题。
+-#}
+{% include "partials/actions.html" %}
+{% set plain = page.content | striptags | replace(" ", "") | replace("\n", "") %}
+{% set chars = plain | length %}
+{% set minutes = (chars + 399) // 400 %}
+{% if minutes < 1 %}{% set minutes = 1 %}{% endif %}
+{% set meta_line %}<p class="yl-meta"><span>约 {{ chars }} 字</span><span>{{ minutes }} 分钟</span></p>{% endset %}
+{% if "</h1>" in page.content %}
+  {% set parts = page.content | split("</h1>", 1) | list %}
+  {{ parts[0] }}</h1>{% if not (page.meta and page.meta.hide_meta) %}{{ meta_line }}{% endif %}{{ parts[1] }}
+{% else %}
+  <h1 id="__skip">{{ page.title | d(config.site_name, true)}}</h1>
+  {{ meta_line }}
+  {{ page.content }}
+{% endif %}
+{% include "partials/tags.html" %}
+{% include "partials/source-file.html" %}
+{% include "partials/feedback.html" %}
+{% include "partials/comments.html" %}
