@@ -55,6 +55,10 @@ nav = [
     ] },
     { "功能" = [
       { "功能总览" = "manual/features/index.md" },
+      { "回复规则" = "manual/features/replying.md" },
+      { "正则回复规则" = "manual/features/regex.md" },
+      { "图片、视频与语音转写" = "manual/features/media.md" },
+      { "语音合成" = "manual/features/voice.md" },
       { "记忆" = "manual/features/memory.md" },
       { "表达方式与黑话" = "manual/features/expression-jargon.md" },
       { "表情包" = "manual/features/emoji.md" },
@@ -68,6 +72,7 @@ nav = [
       { "接入总览" = "manual/adapters/index.md" },
       { "NapCat" = "manual/adapters/napcat.md" },
       { "SnowLuma" = "manual/adapters/snowluma.md" },
+      { "群聊和私聊名单" = "manual/adapters/scope.md" },
     ] },
     { "管理面板" = [
       { "面板总览" = "manual/webui/index.md" },
@@ -87,6 +92,8 @@ nav = [
       { "月璃设置" = "manual/webui/settings.md" },
       { "开发者命令" = "manual/webui/developer.md" },
     ] },
+    { "常用插件" = "manual/plugins.md" },
+    { "隐私与数据" = "manual/privacy.md" },
     { "出问题了" = [
       { "常见问题" = "manual/troubleshooting.md" },
     ] },

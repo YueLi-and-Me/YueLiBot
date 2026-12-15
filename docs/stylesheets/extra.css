@@ -534,7 +534,13 @@ body {
   color: var(--yl-muted);
 }
 
+/*
+ * 主题在滚动后才调整左侧目录的高度。在此之前让页脚位于目录上方，
+ * 避免页面滚到底部时，固定目录短暂遮住页脚链接。
+ */
 .md-footer {
+  position: relative;
+  z-index: 1;
   border-top: 1px solid var(--yl-line);
 }
 

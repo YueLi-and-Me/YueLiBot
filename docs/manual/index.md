@@ -29,6 +29,9 @@
 
 ## 装完之后
 
+- 只想在几个群里使用月璃，先设置[访问名单](adapters/scope.md)。收到消息但没有回复时，查[回复规则](features/replying.md)。
+- 需要读取网页或搜索资料时，看看[常用插件](plugins.md)。接入外部服务前，可以先了解[哪些数据会发到外部](privacy.md)。
+
 - 想改名字、人设或模型，先查[配置总览](configuration/index.md)。
 - 月璃如何记住群友、挑选表情包、安排作息，见[功能说明](features/index.md)。
 - 要在浏览器里查看对话记录和运行状态，请打开[管理面板](webui/index.md)。
