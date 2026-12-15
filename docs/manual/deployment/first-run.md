@@ -108,5 +108,4 @@ http://127.0.0.1:7999
 
 ## 下一步
 
-接 QQ：[适配器接入](../adapters/index.md)。开桌宠：[桌面桌宠](windows.md)。
-跑不动了：[常见问题](../troubleshooting.md)。
+接入 QQ 时，先[选择协议端](../adapters/index.md)，再设置[群聊和私聊名单](../adapters/scope.md)。如果使用 [Windows 桌宠](windows.md)，可以继续设置[语音合成](../features/voice.md)。启动失败时请保留终端中的错误提示，对照[常见问题](../troubleshooting.md)排查。
