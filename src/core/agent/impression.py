@@ -25,6 +25,7 @@ from src.core.llm_models.protocol import LlmProvider
 from src.core.llm_models.snapshot import bind_render_params
 from src.core.memory.store import MemoryStore, is_assistant_action_message
 from src.core.observe import events as trace
+from src.core.platform_io.registry import qq_message_text
 from src.core.prompts.registry import get_prompt, prompt_metadata
 
 # 缓存未到期时，重算至少需要的新增消息条数。
@@ -34,8 +35,8 @@ IMPRESSION_TTL_MS = 10 * 60 * 1000
 # 窗口正文短于此长度时不发起模型请求：无可概括内容。
 MIN_IMPRESSION_DIALOGUE_CHARS = 40
 
-# 与 person_id、stream_id 对应的显示名解析函数，口径同认知动作的 SpeakerNamer。
-SpeakerNamer = Callable[[int, int], str]
+# 按人物、会话和消息编号解析发送当时的身份。
+SpeakerNamer = Callable[[int, int, int], str]
 
 
 @dataclass
@@ -81,8 +82,8 @@ def _render_window(
             text = strip_say_tags(strip_side_effect_tags(message.content or ''))
             speaker = bot_name
         else:
-            text = (message.content or '').strip()
-            speaker = speaker_name(message.sender_person_id or -1, stream_id)
+            text = qq_message_text(message.content.strip())
+            speaker = speaker_name(message.sender_person_id or -1, stream_id, message.message_id)
         text = ' '.join(part for part in text.splitlines() if part.strip()).strip()
         if text:
             lines.append(f'{speaker}：{text}')

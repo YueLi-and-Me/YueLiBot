@@ -31,6 +31,7 @@ from .scope import (
 from .tokenize import index_tokens, match_query, words
 from .tuning import blend_score
 
+from src.core.platform_io.types import ConversationContext
 from src.core.runtime.clock import now as current_time
 from src.core.db.schema import DDL, SCHEMA_VERSION, SEED
 from src.core.observe import events as trace
@@ -316,6 +317,8 @@ class MemoryStore:
         content: str,
         now: int | None = None,
         external_message_id: str | None = None,
+        *,
+        source: ConversationContext | None = None,
     ) -> int:
         """向指定 stream 的 L1 工作记忆追加一条消息。
 
@@ -326,6 +329,7 @@ class MemoryStore:
         :param now: 可选创建时间戳；省略时读取当前毫秒时钟。
         :param external_message_id: 可选的平台原生消息编号；出站引用回复据此把
             内部消息 ID 还原成平台编号。桌面等无编号通道传 ``None``。
+        :param source: 入站消息的原始上下文，用于同事务保存 QQ 群发言时的身份。
         :return: 新消息的数据库 ID。
         :raises ValueError: 用户消息缺少发送者人物 ID。
         :raises sqlite3.Error: 插入或提交失败。
@@ -334,14 +338,32 @@ class MemoryStore:
         if role == 'user' and sender_person_id is None:
             raise ValueError('user 消息必须携带 sender_person_id')
         now = now if now is not None else current_time()
-        cur = self._db.execute(
-            '''INSERT INTO messages
-                   (stream_id, sender_person_id, role, content, created_at, external_message_id)
-               VALUES (?, ?, ?, ?, ?, ?)''',
-            (stream_id, sender_person_id, role, content, now, external_message_id)
-        )
-        self._db.commit()
-        return cur.lastrowid or 0
+        # 插件改写正文期间可能已有下一条消息入站，必须使用这一条携带的账号与名片。
+        with self._db:
+            cur = self._db.execute(
+                '''INSERT INTO messages
+                       (stream_id, sender_person_id, role, content, created_at, external_message_id)
+                   VALUES (?, ?, ?, ?, ?, ?)''',
+                (stream_id, sender_person_id, role, content, now, external_message_id),
+            )
+            message_id = cur.lastrowid
+            if message_id is None:
+                raise RuntimeError('写入消息后未取得消息编号')
+            if source is not None and source.stream.platform == 'qq' and source.stream.kind == 'group':
+                identity = source.identity
+                if (role != 'user' or source.person.id != sender_person_id or source.stream.id != stream_id
+                        or identity is None or identity.platform != 'qq'):
+                    raise ValueError('QQ 群消息来源与发言人或会话不符')
+                self._db.execute(
+                    '''INSERT INTO qq_message_sources
+                           (message_id, stream_id, qq, nickname, group_card, sent_at,
+                            previous_nickname, previous_group_card)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+                    (message_id, stream_id, identity.external_id, identity.display_name, source.group_card, now,
+                     source.previous_nickname if source.previous_nickname != identity.display_name else None,
+                     source.previous_group_card if source.previous_group_card != source.group_card else None),
+                )
+        return message_id
 
     def external_message_id(self, stream_id: int, id: int) -> str | None:
         """读取一条消息的平台原生编号。

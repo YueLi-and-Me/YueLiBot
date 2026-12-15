@@ -182,10 +182,10 @@ class TestSceneBatch:
 
         assert list(_user_inputs_by_turn().values())[-1] == ['哈哈', '@月璃 看这个']
         prompt = '\n'.join(str(item.get('content', '')) for item in provider.messages[0])
-        assert '本轮处理小李、小王刚发送的这几条消息' in prompt
+        assert '本轮处理[QQ=97531 身份=群成员] 小李、[QQ=24680 身份=群成员] 小王刚发送的这几条消息' in prompt
         assert _segments(broker) == [['两个都看到了']]
 
-    async def test_primary_is_last_signal_sender_and_bond_settles_once(self, db, monkeypatch) -> None:
+    async def test_bond_settles_once_for_selected_sender(self, db, monkeypatch) -> None:
         provider = _Provider([[_reply('在呢')]])
         chat = _chat(db, provider, _RecordingBroker())
         a = _person(chat._registry, '97531', '小李')
@@ -204,9 +204,9 @@ class TestSceneBatch:
         await chat.send(InboundMessage(text='哈哈', context=c))
         await _run_turn(chat, a.stream.id)
 
-        # 最后一条 @ 她的是小王（不是最后说话的小张）：好感度只结算一次、只记给小王，
-        # 精力也只扣这一次。
-        assert settled == [b.person.id]
+        # 最后点名的是小王，最后发言的是小张，但模型选中了小李的第 1 条消息。
+        # 好感度只结算给实际回复对象，精力也只扣一次。
+        assert settled == [a.person.id]
 
     async def test_quiet_window_counts_from_last_message_of_anyone(self, db, monkeypatch) -> None:
         clock = {'now': 1_800_000_000_000}

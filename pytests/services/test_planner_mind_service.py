@@ -186,7 +186,7 @@ async def test_reply_writes_mind_after_delivery_with_target_name(db) -> None:
     assert entry['action'] == 'reply'
     assert entry['mind'] == '他在问我为什么用 py，回他'
     assert entry['targetMessageId'] == target_id
-    assert entry['targetName'] == '小李'
+    assert entry['targetName'] == '[QQ=97531 身份=群成员] 小李'
     assert chat.is_recent_partner(context.stream.id, context.person.id) is True
 
 
@@ -518,4 +518,4 @@ async def test_rendered_protocol_lists_notes_next_to_each_message(db) -> None:
     await _turn(chat, context.stream.id)
 
     protocol = planner.messages[0][-1]['content']
-    assert f'  {message_id} = 小李: 月璃在吗（叫了你的名字）' in protocol
+    assert f'  {message_id} = [QQ=97531 身份=群成员] 小李: 月璃在吗（叫了你的名字）' in protocol

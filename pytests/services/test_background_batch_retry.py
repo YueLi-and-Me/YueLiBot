@@ -51,7 +51,7 @@ async def test_fact_format_failures_advance_after_retry_limit(db: Any, monkeypat
 
     monkeypatch.setattr(chat_module, 'run_extraction', fail_format)
     chat = _chat(db)
-    chat._extraction_participants = lambda _batch: [object()]  # type: ignore[method-assign,return-value]
+    chat._extraction_participants = lambda _batch, _stream_id: [object()]  # type: ignore[method-assign,return-value]
     message_ids = _seed_messages(chat)
     stream_id = chat.desktop_context.stream.id
 

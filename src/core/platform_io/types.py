@@ -72,6 +72,9 @@ class ConversationContext:
     person: PersonRef
     identity: IdentityRef | None = None
     group_card: str = ''
+    # 在更新注册表之前读出的同群旧名称，供首次启用来源快照时比较。
+    previous_nickname: str | None = None
+    previous_group_card: str | None = None
 
     @property
     def relationship_signals_enabled(self) -> bool:

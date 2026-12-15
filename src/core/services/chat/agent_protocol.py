@@ -12,6 +12,7 @@ from typing import Dict, List
 from src.core.agent.action_protocol import DecisionFrame, GateInputFacts
 from src.core.agent.history import strip_say_tags
 from src.core.agent.prompt import render_action_protocol, render_tool_protocol
+from src.core.platform_io.registry import qq_message_text
 from src.core.platform_io.types import ConversationContext
 
 from .state import _BatchGate, _BufferedMessage
@@ -83,11 +84,9 @@ class AgentProtocolMixin:
         for message in batch:
             context = message.context
             if context.stream.kind == 'group':
-                name = self._registry.stream_display_name(
-                    context.person.id,
-                    context.stream.id,
-                )
-                previews.append((message.message_id, f'{name}: {message.text}'))
+                name = self._registry.prompt_sender(context.person.id, context.stream.id, message.message_id)
+                text = qq_message_text(message.text) if context.stream.platform == 'qq' else message.text
+                previews.append((message.message_id, f'{name}: {text}'))
             else:
                 previews.append((message.message_id, message.text))
         return previews
@@ -148,7 +147,7 @@ class AgentProtocolMixin:
         # 两个人同名时仍算两个人。按人取批时只有一个名字。
         target_persons = (
             tuple(
-                self._registry.stream_display_name(person_id, context.stream.id)
+                self._registry.prompt_sender(person_id, context.stream.id)
                 for person_id in dict.fromkeys(message.context.person.id for message in batch)
             )
             if context.stream.kind == 'group' and batch

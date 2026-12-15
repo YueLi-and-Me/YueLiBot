@@ -72,6 +72,7 @@ class GroupObservationMixin:
             text,
             current_time(),
             inbound.external_message_id,
+            source=context,
         )
         self._plugins.observe_inbound(context.stream.id, message_id, inbound)
         if inbound.image_sources or inbound.emoji_sources:
@@ -277,6 +278,7 @@ class GroupObservationMixin:
                 text,
                 created_at,
                 external_id,
+                source=sender_context,
             )
             sender = self._sender_metadata(sender_context)
             trace.emit(

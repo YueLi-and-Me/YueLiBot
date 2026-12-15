@@ -635,6 +635,7 @@ async def platform_inbound(body: PlatformInboundBody) -> JSONResponse:
                 content=body.text,
                 now=now,
                 external_message_id=body.external_message_id,
+                source=context,
             )
             assistant_message_id = app_state.chat.memory.append_message(
                 stream_id=context.stream.id,

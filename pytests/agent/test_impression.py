@@ -42,7 +42,7 @@ class _FailingProvider:
         yield  # pragma: no cover
 
 
-def _speaker(person_id: int, stream_id: int) -> str:
+def _speaker(person_id: int, stream_id: int, message_id: int) -> str:
     return '某人'
 
 

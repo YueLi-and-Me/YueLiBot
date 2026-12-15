@@ -40,6 +40,7 @@ from src.core.memory.scope import fact_visible_in_stream
 from src.core.memory.store import MemoryStore, RecalledEpisode, ScopedFact, StoredMessage
 from src.core.memory.tuning import rerank_min_score
 from src.core.observe import events as trace
+from src.core.platform_io.registry import qq_message_text
 from src.core.platform_io.types import StreamKind
 
 # 回灌给模型的观察正文上限（字符），同一轮各认知动作共享。观察会占用本回合上下文
@@ -589,7 +590,7 @@ class InspectAction:
     def __init__(
         self,
         store: MemoryStore,
-        speaker_name: SpeakerNamer,
+        speaker_name: Callable[[int, int, int], str],
         *,
         limit: int = 6,
     ) -> None:
@@ -647,7 +648,8 @@ class InspectAction:
             return f'对方说：{content}'
         if message.sender_person_id is None:
             raise RuntimeError('群聊历史消息缺少 sender_person_id')
-        return f'{self._speaker_name(message.sender_person_id, request.stream_id)}：{content}'
+        name = self._speaker_name(message.sender_person_id, request.stream_id, message.message_id)
+        return f'{name}：{qq_message_text(content)}'
 
 
 class ConsultAction:

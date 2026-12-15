@@ -8,6 +8,7 @@
 
 from typing import Any, Dict, List
 
+from src.core.platform_io.registry import qq_label
 from src.core.platform_io.types import (
     ConversationContext,
     IdentityRef,
@@ -280,17 +281,17 @@ class PersonProfileMixin:
         副作用：只读注册表。
         """
         person = self._registry.person(person_id)
-        name = self._profile_display_name(
-            person, self._registry.list_identities(person_id), None,
-        )
+        identities = self._registry.list_identities(person_id)
+        name = self._profile_display_name(person, identities, None)
         cards = list(dict.fromkeys(
             membership.group_card
             for membership in self._registry.group_memberships(person_id)
             if membership.group_card and membership.group_card != name
         ))
-        if not cards:
-            return name
-        return f'{name}（群名片：{"、".join(cards)}）'
+        if cards:
+            name = f'{name}（群名片：{"、".join(cards)}）'
+        qq = next((identity for identity in identities if identity.platform == 'qq'), None)
+        return qq_label(qq.external_id, person.kind, name) if qq is not None else name
 
     def _profile_relation_note(self) -> str:
         """说明 Bot 与 owner 的关系只属于 owner，供画像生成提示词使用。
@@ -303,9 +304,7 @@ class PersonProfileMixin:
         if not relationship:
             return ''
         owner = self._registry.owner_person()
-        owner_name = self._profile_display_name(
-            owner, self._registry.list_identities(owner.id), None,
-        )
+        owner_name = self._profile_subject(owner.id)
         return f'{owner_name}和她是{relationship}关系，这层关系只属于{owner_name}本人。'
 
     def _impression_name(self, person_id: int, context: ConversationContext) -> str:
@@ -318,7 +317,7 @@ class PersonProfileMixin:
         副作用：只读注册表。
         """
         if context.stream.kind == 'group':
-            return self._registry.stream_display_name(person_id, context.stream.id)
+            return self._registry.prompt_sender(person_id, context.stream.id)
         return self._profile_display_name(
             self._registry.person(person_id),
             self._registry.list_identities(person_id),
