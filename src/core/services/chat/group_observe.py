@@ -12,13 +12,12 @@ from typing import Any
 import asyncio
 import json
 
-from ..console.trace_console import render_observation
-
 from src.core.logging.logger import get_logger
 from src.core.observe import events as trace
 from src.core.observe.source import source_label
 from src.core.platform_io.types import ConversationContext, InboundMessage
 from src.core.runtime.clock import now as current_time
+from src.core.services.console.trace_console import render_observation
 
 from .constants import (
     _BACKFILL_SEED_EVENT_LIMIT,
@@ -89,7 +88,7 @@ class GroupObservationMixin:
         # 相关的（如 @ 她被深睡压掉的）立即看，无关的登记等补看。
         self._plan_inbound_video(context.stream.id, message_id, text, inbound)
         if context.stream.kind == 'group':
-            self._emit_group_observation(inbound, reason, text, inbound.external_message_id)
+            self._emit_group_observation(context, message_id, reason, text, inbound.external_message_id)
             # 只观察不回复的群消息同样推进场景：Bot 对群里的理解不该只在自己开口时才更新。
             self._schedule_scene_observation(context)
         return message_id
@@ -271,7 +270,7 @@ class GroupObservationMixin:
                 sender_group_card=str(raw.get('senderGroupCard') or ''),
                 first_seen_at=created_at,
             )
-            self.memory.append_message(
+            message_id = self.memory.append_message(
                 stream_id,
                 sender_context.person.id,
                 'user',
@@ -284,7 +283,12 @@ class GroupObservationMixin:
             trace.emit(
                 'observation',
                 streamId=stream_id,
+                messageId=message_id,
+                platform=sender_context.stream.platform,
+                streamKind=sender_context.stream.kind,
+                streamExternalId=sender_context.stream.external_id,
                 personId=sender_context.person.id,
+                personKind=sender_context.person.kind,
                 text=text,
                 reason='backfill',
                 externalMessageId=external_id,
@@ -307,14 +311,16 @@ class GroupObservationMixin:
 
     def _emit_group_observation(
         self,
-        inbound: InboundMessage,
+        context: ConversationContext,
+        message_id: int,
         reason: str,
         text: str,
         external_message_id: str | None = None,
     ) -> None:
         """登记已保存群聊消息的观察事件并渲染控制台输出。
 
-        :param inbound: 已完成 stream、人物和身份解析的群聊消息。
+        :param context: 该条消息实际入站时的上下文。
+        :param message_id: 消息落库后取得的内部编号。
         :param reason: 本次不回复消息的策略原因。
         :param text: 已去除首尾空白且已经写入历史的消息正文。
 
@@ -323,7 +329,6 @@ class GroupObservationMixin:
         副作用：
             登记 observation 事件并渲染观察输出，不重复写入消息历史。
         """
-        context = inbound.context
         if context.stream.kind != 'group':
             raise ValueError('_emit_group_observation 只接受群聊消息')
         if not text:
@@ -333,7 +338,10 @@ class GroupObservationMixin:
         trace.emit(
             'observation',
             streamId=context.stream.id,
+            messageId=message_id,
+            platform=context.stream.platform,
             personId=context.person.id,
+            personKind=context.person.kind,
             text=text,
             reason=reason,
             externalMessageId=external_message_id or '',

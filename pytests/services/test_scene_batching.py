@@ -6,7 +6,7 @@
   批次退回缓冲与新消息合并，不写助手历史、不保存半截回复、不做好感度结算；
 - 只补表情包、QQ 表情、戳一戳、只 @，达到重来上限，已写过心情或约定，旧管线，
   桌面——都不打断；
-- 这一轮的对方取主要对象（最后一条 @／叫名字／回复她的发送者），好感度只结算一次；
+- 门控取主要对象（最后一条 @／叫名字／回复她的发送者），好感度对实际目标只结算一次；
 - 规划器协议列出本批全部发送者，人物画像优先取本批发送者。
 关闭开关时的按人取批行为见 test_reply_superseded_by_follow_up.py。
 """
@@ -184,6 +184,50 @@ class TestSceneBatch:
         prompt = '\n'.join(str(item.get('content', '')) for item in provider.messages[0])
         assert '本轮处理[QQ=97531 身份=群成员] 小李、[QQ=24680 身份=群成员] 小王刚发送的这几条消息' in prompt
         assert _segments(broker) == [['两个都看到了']]
+
+    @pytest.mark.parametrize('owner_first', [True, False])
+    async def test_each_input_records_its_own_sender(self, db, owner_first: bool) -> None:
+        """即使两人同名、同文且先后次序互换，每条事件也要对应原消息及账号。"""
+        chat = _chat(db, _Provider([[_reply('在呢')]]), _RecordingBroker())
+        registry = chat._registry
+        registry.link_identity(registry.owner_person(), 'qq', '10001', '本人')
+        owner = registry.resolve_inbound('qq', 'group', '86420', '10001', '本人', '同名', 1)
+        member = registry.resolve_inbound('qq', 'group', '86420', '20002', '群友', '同名', 2)
+        pair = (owner, member) if owner_first else (member, owner)
+        for index, context in enumerate(pair, 1):
+            await chat.send(InboundMessage(
+                text='月璃在吗', context=context, mentioned_me=True, external_message_id=str(index),
+            ))
+        await _run_turn(chat, owner.stream.id)
+        events = list(reversed(event_store.search(kinds=['user_input']).events))
+        assert len(events) == 2
+        for index, (event, context) in enumerate(zip(events, pair, strict=True), 1):
+            assert event['messageId'] == index
+            assert event['externalMessageId'] == str(index)
+            assert event['personId'] == context.person.id
+            assert event['personKind'] == context.person.kind
+            assert event['senderExternalId'] == context.identity.external_id
+            assert event['senderNickname'] == context.identity.display_name
+            assert event['senderGroupCard'] == '同名'
+            assert context.identity.external_id in event['senderLabel']
+
+    async def test_observation_sources_cover_silent_and_backfill(self, db) -> None:
+        """观察和历史补录都带内部消息号与独立来源，不能继承其他回合的身份。"""
+        chat = _chat(db, _Provider([[]]), _RecordingBroker())
+        context = _person(chat._registry, '97531', '小李')
+        mid = await chat.record_silent_inbound(InboundMessage(
+            text='第一条', context=context, external_message_id='123',
+        ))
+        assert chat.record_group_backfill(context, [{
+            'externalMessageId': '456', 'messageSeq': 2, 'senderExternalId': '24680',
+            'senderNickname': '小王', 'senderGroupCard': '小李', 'text': '第二条',
+        }]) == 1
+        events = list(reversed(event_store.search(kinds=['observation']).events))
+        assert [(e['messageId'], e['senderExternalId']) for e in events] == [
+            (mid, '97531'), (mid + 1, '24680'),
+        ]
+        assert all(e['personKind'] == 'contact' and e['platform'] == 'qq' for e in events)
+        assert all(e['streamKind'] == 'group' and e['streamExternalId'] == '86420' for e in events)
 
     async def test_bond_settles_once_for_selected_sender(self, db, monkeypatch) -> None:
         provider = _Provider([[_reply('在呢')]])

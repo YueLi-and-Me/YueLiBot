@@ -1544,12 +1544,18 @@ class ChatService(
             source_label=source,
             bot_name=self._bot_display_name,
         )
+        # 回合级事件保留主要对象。逐条入站事件必须覆盖整套发送者字段，
+        # 否则多人合批、取消后重新取批都会把同一条消息记到不同的人名下。
         for message in batch:
             trace.emit(
                 'user_input',
                 turnId=turn,
+                messageId=message.message_id,
+                personId=message.context.person.id,
+                personKind=message.context.person.kind,
                 text=message.text,
                 externalMessageId=message.external_message_id or '',
+                **self._sender_metadata(message.context),
             )
         if context.stream.platform == 'desktop':
             await self._emit(stream_id, 'chat.start', {
@@ -1784,7 +1790,8 @@ class ChatService(
                         self._follow_up_declined.add(context.stream.id)
                         for message in materialized_batch:
                             self._emit_group_observation(
-                                message,
+                                message.context,
+                                message.message_id,
                                 action.reason,
                                 message.text,
                                 message.external_message_id,
@@ -4292,7 +4299,8 @@ class ChatService(
         if context.stream.kind == 'group':
             for message in batch:
                 self._emit_group_observation(
-                    message,
+                    message.context,
+                    message.message_id,
                     reason,
                     message.text,
                     message.external_message_id,
