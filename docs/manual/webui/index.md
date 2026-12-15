@@ -1,9 +1,8 @@
 # 管理面板
 
-浏览器里的观察与配置入口：怎么进、每页做什么、监听范围与鉴权方式。启动方法见
-[从零跑起来](../deployment/first-run.md)；页面背后的实现见
-[可观测性](../../dev/architecture/observability.md)与
-[webui 模块](../../dev/modules/webui.md)。
+[启动后端](../deployment/first-run.md)后，在浏览器中打开管理面板。排查回复问题时，从「会话观察」找到对应的消息。修改人设、连接模型或启用功能时，使用「配置」分组下的页面。
+
+开发细节见[可观测性](../../dev/architecture/observability.md)与 [webui 模块](../../dev/modules/webui.md)。
 
 后端启动时会在控制台打印面板地址与 token（默认 `http://127.0.0.1:7999`）。
 

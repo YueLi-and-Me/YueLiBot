@@ -8,7 +8,7 @@
 [project]
 site_name = "月璃 · 文档"
 site_description = "月璃 YueLiBot 的用户手册与开发手册"
-# site_url 决定 sitemap.xml、canonical 链接与 navigation.instant 的预取目标。
+# site_url 决定 sitemap.xml、canonical 链接与 navigation.instant 的站内跳转。
 # 正式入口是 wrangler.toml 里绑定的 Custom Domain；换域名时两处必须同步，
 # 否则 sitemap、canonical 与站内预取都会指向旧地址。
 site_url = "https://docs.yuelibot.org/"
@@ -141,7 +141,8 @@ features = [
   "content.tooltips",
   "navigation.footer",
   "navigation.instant",
-  "navigation.instant.prefetch",
+  # 切页时显示加载进度，避免悬停预取与点击导航重复请求同一页。
+  "navigation.instant.progress",
   # 面包屑：两套手册层级较深，没有它时只能靠浏览器后退。
   "navigation.path",
   "navigation.sections",
@@ -164,10 +165,8 @@ favicon = "images/favicon.png"
 # 模板本身不会被当成页面构建出来；改动它也要触发文档工作流，见 .github/workflows/docs.yml。
 custom_dir = "docs-theme"
 
-# 正文用 Noto Sans SC，代码用 JetBrains Mono，均由主题从 Google Fonts 加载。
-[project.theme.font]
-text = "Noto Sans SC"
-code = "JetBrains Mono"
+# 使用本机字体，首屏无需等待外部字体样式表。
+font = false
 
 [[project.extra.social]]
 icon = "fontawesome/brands/github"

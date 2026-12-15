@@ -1,9 +1,6 @@
 # core/platform_io —— 平台接入层
 
-平台中立的会话流与人物基础设施：stream、person、身份绑定、出站消息类型与投递契约。
-这里只承载**已经完成归属解析**的数据——一条消息从协议字节变成 `InboundMessage`、
-归属到某个 stream 与 person 之后，在这套类型里流转。归属怎么判定、回复说什么，
-都不归本包管。
+`InboundMessage` 关联到具体会话流（stream）和人物（person）后，后端就可以用统一的类型处理不同平台的消息。这里定义会话、人物、身份绑定、出站消息类型和投递接口。协议解析、身份判定和回复决策在上游完成。
 
 ## 职责边界
 
@@ -72,7 +69,7 @@
 本包对项目内的依赖只有两处：`registry.py` 取 `src/core/logging/logger.py` 的
 logger，`types.py` 引用包内的 `forward.py`。此外只依赖标准库（含 sqlite3）。
 
-- 向下：`registry.py` 直接读写数据库表，但表结构真源在 `src/core/db/schema.py`，
+- 向下：`registry.py` 直接读写数据库表，表结构定义在 `src/core/db/schema.py`，
   本包不 import 迁移代码，前提是启动装配时迁移已经跑完。表结构改动必须走
   `src/core/db/` 的迁移链，这里只按已迁移的结构读写。
 - 向上：`services`、`agent`、`persona`、`observe`、`plugin_system`、`api` 都依赖

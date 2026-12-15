@@ -5,7 +5,7 @@
  *
  * 核心职责：
  * 1. 把 APEX 根域 yuelibot.org 的请求 301 跳转到 docs.yuelibot.org，并保留原路径与查询串；
- * 2. 其余请求（含 docs 子域与 workers.dev 备用入口）原样交给静态资源绑定处理。
+ * 2. 其余请求由静态资源绑定处理，图片和带内容指纹的资源允许浏览器复用。
  *
  * 依赖关系：
  * - 静态资源由 wrangler.toml 的 [assets] 声明，目录为构建产物 site/；
@@ -76,6 +76,20 @@ export default {
     //
     // 不能写成 fetch(url) 或 fetch(request.url)：那样会走一次真实的对外 HTTP 请求，
     // 请求打回同一个 Worker 就会自递归。ASSETS 是服务绑定，只按路径取资源，不经过网络。
-    return env.ASSETS.fetch(request);
+    const asset = await env.ASSETS.fetch(request);
+    if (asset.status !== 200 || request.method !== "GET") return asset;
+
+    // 文件名随内容变化的脚本和样式可长期复用。固定路径的插图只缓存一小时，
+    // 页面、搜索索引和未带指纹的样式、脚本继续使用资源绑定的重新验证策略。
+    const type = asset.headers.get("content-type") || "";
+    const versioned = /^\/assets\/.+\.[0-9a-f]{8,}\.min\.(?:css|js)$/.test(url.pathname)
+      && /^(?:text\/css|(?:application|text)\/javascript)\b/.test(type);
+    const image = url.pathname.startsWith("/images/") && type.startsWith("image/");
+    if (!versioned && !image) return asset;
+    const response = new Response(asset.body, asset);
+    response.headers.set("Cache-Control", versioned
+      ? "public, max-age=31536000, immutable"
+      : "public, max-age=3600");
+    return response;
   },
 };

@@ -1,78 +1,35 @@
 # 用户手册
 
-月璃是一台要装在你电脑或服务器上的程序，不是网页服务：装好之后她跑在你的机器里，
-数据也在你自己的硬盘上。这份手册带你从零装到能用，全程大概二十分钟。
+<span id="先选一条路" class="yl-anchor"></span><span id="不知道自己该选哪条" class="yl-anchor"></span>
 
-## 先选一条路
+月璃运行在你自己的电脑或服务器上，配置文件和聊天记录也保存在这台机器上。两种安装方式使用同一套后端。
 
-三条路线装的是同一套后端，区别只在**要不要桌宠**、**跑在哪台机器**。
-
-<div class="grid cards" markdown>
-
--   :material-microsoft-windows:{ .lg .middle } **Windows 桌面版**
-
-    ---
-
-    带桌宠的完整形态：立绘站在桌面角落，会动、会说话，托盘常驻。
-
-    [:octicons-arrow-right-24: 走这条路](#windows-桌面版)
-
--   :material-server:{ .lg .middle } **服务器部署**
-
-    ---
-
-    没有图形界面，只跑 QQ 与管理面板。适合长期开机、随时找得到她。
-
-    [:octicons-arrow-right-24: 走这条路](#服务器部署)
-
--   :material-robot-happy:{ .lg .middle } **把安装交给 AI**
-
-    ---
-
-    把这一页发给你在用的 AI，由它查环境、装依赖、改配置。
-
-    [安装规格](#把安装交给-ai)
-
-</div>
-
-## 不知道自己该选哪条
-
-**这台电脑平时开着，你想要桌宠陪你。** 走 Windows 桌面版。要求 Windows 10 或 11，
-装完她会出现在屏幕角落，托盘里能开关。
-
-**你想让她 24 小时在线，手机随时能找到。** 走服务器部署。可以是一台云服务器、
-一台旧笔记本或家里的 NAS，Linux 和 Windows Server 都行；管理面板用浏览器打开。
-
-**你只有一台 Windows，也不想让她一直占着屏幕。** 还是走 Windows 桌面版，
-装完后在设置里关掉桌宠外壳，她就退成后台服务，不影响你干别的。
-
-**你完全不想碰命令行。** 把安装交给 AI：把[那一页](ai-install.md)发给 Claude、GPT
-或任意能执行命令的 AI，它照着规格做，你只管回答它的问题。
+- 想在桌面上看到月璃，按 [Windows 桌面版](#windows-桌面版) 安装。桌宠支持 Windows 10 和 11，能从托盘隐藏，也可以在设置里关闭，只保留后台服务。
+- 想让月璃长期在线，可以在云服务器、旧笔记本或 NAS 上[部署后端](#服务器部署)，通过浏览器管理。下文的服务示例使用 Linux，Windows Server 也能运行后端。
+- 使用能执行命令的编程助手时，可以把[安装说明](ai-install.md)交给它。
 
 ## Windows 桌面版
 
-1. [确认环境要求](deployment/requirements.md)——五分钟，看你的机器够不够
-2. [下载与安装](deployment/install.md)——拿到代码、装依赖
-3. [第一次启动与配置](deployment/first-run.md)——同意协议、填一个 API Key
-4. [桌面桌宠](deployment/windows.md)——让她出现在屏幕上
-5. [接入 QQ](adapters/index.md)——想让她在群里说话，再做这一步
+1. 对照[环境要求](deployment/requirements.md)检查系统版本和磁盘空间。
+2. [下载月璃并安装依赖](deployment/install.md)。
+3. [首次启动](deployment/first-run.md)时，阅读用户协议，按提示填写 API Key。
+4. [启用桌宠](deployment/windows.md)，在托盘中设置显示方式。
+5. 如果还想在群里聊天，可以继续[接入 QQ](adapters/index.md)。
 
 ## 服务器部署
 
-1. [确认环境要求](deployment/requirements.md)——服务器不需要图形环境
-2. [下载与安装](deployment/install.md)——只装后端，前端产物可以不构建
-3. [无头部署](deployment/headless.md)——systemd 常驻、开机自启、面板怎么访问
-4. [接入 QQ](adapters/index.md)——协议端与月璃在同一台机器上跑
+1. 核对[环境要求](deployment/requirements.md)。后端本身不需要图形界面。
+2. [安装后端](deployment/install.md)。如果要使用管理面板，还需要准备前端构建产物。
+3. 按[无头部署](deployment/headless.md)配置 systemd 服务、开机自启和面板访问。
+4. [接入 QQ](adapters/index.md)，确认协议端与月璃之间的网络连接。
 
 ## 把安装交给 AI
 
-[这一页](ai-install.md)按「先问什么、不许做什么、做到什么算完、按什么顺序、
-错了怎么判」写成了规格。你把它发给 AI 就行，规格里同时写明了完成判据，
-最后验收时你照着对一遍即可。
+[安装说明](ai-install.md)列出了环境检查、安装步骤和验收条件。请自行确认安装位置、阅读协议，并在本机填写密钥。
 
 ## 装完之后
 
-- [配置](configuration/index.md)——名字、人格、模型、功能开关分别在哪份文件里
-- [功能](features/index.md)——记忆、表情包、主动搭话、日程与睡眠
-- [管理面板](webui/index.md)——浏览器里的观察与配置入口
-- [常见问题](troubleshooting.md)——按症状查：启动、面板、模型、QQ、桌宠、数据
+- 想改名字、人设或模型，先查[配置总览](configuration/index.md)。
+- 月璃如何记住群友、挑选表情包、安排作息，见[功能说明](features/index.md)。
+- 要在浏览器里查看对话记录和运行状态，请打开[管理面板](webui/index.md)。
+- 启动、模型、QQ 或桌宠出现异常时，按[常见问题](troubleshooting.md)排查。

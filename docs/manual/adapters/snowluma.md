@@ -1,7 +1,6 @@
 # SnowLuma 接入
 
-SnowLuma 是面向 QQ 客户端的新一代互操作运行时，把 QQ 原生会话转成 OneBot 接口。
-它在 Windows 上体验最完整；Linux 也能跑，但 QQ 扫码登录需要一块能看见的远程桌面。
+SnowLuma 把 QQ 客户端的会话转换成 OneBot 接口。建议在 Windows 上使用。在 Linux 上部署时，需要能通过远程桌面查看登录二维码。
 
 **前置**：月璃后端已经能跑（[第一次启动与配置](../deployment/first-run.md)），
 准备好两个不同的 QQ 号——机器人号用**小号**。
@@ -207,5 +206,5 @@ uv run bot.py
 **`reconnect_interval_sec` 管断线重连，`action_timeout_sec` 管动作等待。**
 端口、鉴权或账号错了，把等待时间调长解决不了问题。
 
-配置能读通、连接能建立、QQ 真收到回复——这三件事要分别确认。
+按顺序检查配置能否读取、WebSocket 能否连接，最后在 QQ 里实际收发一条消息。
 只读自检见[适配器配置](../configuration/adapter.md)。

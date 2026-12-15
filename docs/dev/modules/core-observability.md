@@ -1,9 +1,8 @@
 # core/logging 与 core/observe —— 可观测性实现层
 
-两个包各管一段：`src/core/logging/` 是日志的实现层（structlog 封装、控制台排版、
-JSONL 落盘），`src/core/observe/` 是管线事件账本与实时广播。两者都在为
-「发生了什么、什么时候、在哪一步」提供记录，但用途不同：日志面向诊断与留存，
-事件账本面向回合追踪、面板呈现与重放，不要混用。
+`src/core/logging/` 封装 structlog，负责控制台排版和 JSONL 日志写入。诊断进程异常时从这里查起。
+
+`src/core/observe/` 记录每个回合的事件并实时广播，供管理面板追踪和重放对话。
 
 ## 职责边界
 
@@ -19,7 +18,7 @@ JSONL 落盘），`src/core/observe/` 是管线事件账本与实时广播。两
 ## src/core/logging 目录内容
 
 - `src/core/logging/__init__.py`
-  包说明，并解释一个容易起疑的点：包名与标准库 `logging` 同名不会遮蔽——
+  包说明。虽然包名与标准库 `logging` 相同，两者不会互相遮蔽。
   Python 3 是绝对导入，包内 `import logging` 取到的仍是标准库，全项目的
   `sys.path` 插入都指向仓库根。
 - `src/core/logging/logger.py`

@@ -1,17 +1,17 @@
 # 架构总览
 
-业务真源在 Python，Electron 只做平台层。本文说明这条分界怎么落到目录上、进程之间谁拉起谁，以及三条不能越过的硬性边界。
+Python 后端负责对话、记忆、人格、日程和主动行为。启动时，它会按配置启动并监控 QQ 适配器和可选的 Electron 桌宠。只在服务器上运行 QQ 机器人时，月璃后端不需要图形环境。
 
-业务域已经从 TypeScript 迁到 Python：Electron 只做平台层——窗口、托盘、屏幕采集、键鼠活动，对话、记忆、人格、日程、主动行为全在 Python 后端。**进程治理也在 Python 一侧**：它是入口，拉起并监护 QQ 适配器与可选的桌宠外壳，Electron 只连接后端，不启动也不终止任何进程。这样服务器上不再需要为了跑一个 QQ 机器人先装图形环境。
+业务逻辑已从 TypeScript 迁到 Python。Electron 连接运行中的后端，处理窗口、托盘、屏幕采集和键鼠活动，不负责启动或停止后端。
 
-目录形状：`src/` 是 Python 包根，按「内核 / 桌宠 / 平台适配器」分成三个包，入口在仓库根的 `bot.py`；Electron 那一侧整体收在 `electron/`，管理面板的前端在 `webui/`。
+入口文件 `bot.py` 位于仓库根目录。Python 包根 `src/` 下分别是内核、桌宠和平台适配器。桌宠外壳在 `electron/`，管理面板前端在 `webui/`。
 
 ```
 bot.py              进程入口
 
-src/                业务真源（Python 包根）
+src/                Python 包根
   main.py           启动装配：读配置、建服务、拉 uvicorn
-  core/             内核：与出口无关的业务真源
+  core/             内核，处理跨平台业务
     agent/          人设、动作协议与解析、认知动作、观察 Agent、表达习惯、反思
     llm_models/     OpenAI 兼容的流式对话、多厂商路由与每次调用的落盘记录
     memory/         三层记忆、分词、遗忘曲线
@@ -55,8 +55,8 @@ scripts/            check 校验 / maintain 数据维护 / eval 跑数评估
                     / migrate 数据迁移 / sprite 生图管线
 ```
 
-三条硬性边界：
+## 进程依赖和访问限制
 
 - Python 后端**不得**依赖任何 Electron API
-- API Key 只存在于主进程和 Python 后端。渲染层要显示模型生成的内容，给它凭证等于把 Key 放进不可信环境
+- 只有主进程和 Python 后端可以持有 API Key。渲染层负责展示模型输出，不能接收密钥
 - Python 只监听 `127.0.0.1`，且所有接口都要过 token 鉴权

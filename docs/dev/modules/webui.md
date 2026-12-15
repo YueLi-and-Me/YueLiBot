@@ -1,9 +1,8 @@
 # webui —— 管理面板前端
 
-React + Vite + Tailwind v4 的单页应用，构建产物出到 `out/webui`，由 Python 后端
-托管（`src/core/webui/`）。全部数据来自后端只读与管理接口，凭据只保存在
-HttpOnly Cookie，前端不持有 token；严格 CSP 禁止内联脚本与外部资源，图标为
-内联 SVG，字体自托管。
+管理面板使用 React、Vite 和 Tailwind v4。构建结果写入 `out/webui`，由 Python 后端的 `src/core/webui/` 托管。
+
+前端通过只读接口和管理接口访问数据。凭据保存在 HttpOnly Cookie 中，前端不持有 token。CSP 禁止内联脚本和外部资源，图标使用内联 SVG，字体由本地提供。
 
 ## 入口与布局
 

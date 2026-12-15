@@ -1,8 +1,6 @@
 # core/config —— 配置体系实现层
 
-配置的类型定义、读取、校验、写入与升级。持久化层是四份版本化 TOML
-（providers.toml、models.toml、bot.toml、features.toml），加载器把它们组合成
-一个运行时视图 `Config` 交给业务服务——业务代码不需要知道磁盘布局。
+加载器读取 providers.toml、models.toml、bot.toml 和 features.toml，校验文件版本与字段后组装为 `Config`。业务服务通过该对象读取设置。配置文件的类型、读写和版本升级由本包统一处理。
 
 ## 职责边界
 
@@ -52,7 +50,7 @@
   `src/plugin_system` 的加载器，不重复解析 `_manifest.json`。
 - `src/core/config/settings_schema.json`
   声明式 schema（版本 1）：每个字段的 key、类型、中文标签、说明与文件布局，
-  是 WebUI 设置页的映射真源。字段说明的最终出处在这里，手改 TOML 注释会在
+  定义了 WebUI 设置页的字段映射。字段说明也由这里生成，手改 TOML 注释会在
   下次保存时被覆盖。
 - `src/core/config/settings_webui.py`
   管理面板设置页的读写层。读取时用 Pydantic 模型补齐默认值并隐藏密钥；保存

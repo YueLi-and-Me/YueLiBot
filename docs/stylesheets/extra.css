@@ -84,6 +84,11 @@
   --md-code-hl-keyword-color: var(--yl-blue);
 }
 
+:root {
+  --md-text-font: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --md-code-font: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
 body {
   background-color: var(--yl-bg);
 }
@@ -271,8 +276,20 @@ body {
 
 .md-typeset {
   font-size: 0.8rem;
-  line-height: 1.85;
+  line-height: 1.8;
   color: var(--yl-ink);
+}
+
+/* 让长段落保持可读的行长，表格和代码在各自的容器内滚动。 */
+.md-content:not(.yl-home) > .md-content__inner {
+  max-width: 42rem;
+  margin-inline: auto;
+  padding-inline: clamp(0.8rem, 2vw, 1.6rem);
+  overflow-wrap: anywhere;
+}
+
+.md-content .md-typeset p {
+  margin-block: 0.85em;
 }
 
 .md-typeset h1 {
@@ -549,7 +566,7 @@ body {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 1.2rem;
   align-items: center;
-  padding: 2.4rem 0 3rem;
+  padding: 2rem 0 2.4rem;
 }
 
 .yl-badge {
@@ -679,12 +696,12 @@ body {
   font-size: 1.3rem;
 }
 
-.yl-home h2 + p {
-  margin-top: 0;
-  color: var(--yl-muted);
+.yl-split p {
+  max-width: 31em;
+  line-height: 1.9;
 }
 
-/* 灰底通栏：左边一句话加四条能力，右边一段群聊示例。负外边距让底色铺到 .md-grid 两侧；
+/* 灰底通栏：左边说明群聊场景，右边一段群聊示例。负外边距让底色铺到 .md-grid 两侧；
  * 100vw 含滚动条宽度会多出一截，由 .md-container 的 overflow-x: clip 裁掉。
  * 用 clip 而不是 hidden，是因为 hidden 会新建滚动容器，让页内的 sticky 元素失效。 */
 .md-container {
@@ -693,7 +710,7 @@ body {
 
 .yl-band {
   margin: 0 calc(50% - 50vw) 3.2rem;
-  padding: 3.2rem calc(50vw - 50%);
+  padding: 2.4rem calc(50vw - 50%);
   background-color: var(--yl-surface);
   border-block: 1px solid var(--yl-line);
 }
@@ -708,48 +725,6 @@ body {
 /* md_in_html 会在两栏之间留下空段落，在网格里它会多占一行。 */
 .yl-split > p:empty {
   display: none;
-}
-
-.yl-feats {
-  display: flex;
-  flex-direction: column;
-  gap: 1.1rem;
-  margin-top: 1.4rem;
-}
-
-.yl-feat {
-  display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr);
-  gap: 0.7rem;
-  align-items: start;
-}
-
-.yl-feat__icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  border-radius: 0.6rem;
-  background-color: var(--yl-blue-soft);
-  color: var(--yl-blue);
-}
-
-.yl-feat__icon svg {
-  width: 1rem;
-  height: 1rem;
-}
-
-.yl-feat strong {
-  display: block;
-  font-size: 0.8rem;
-}
-
-.yl-feat__text span {
-  display: block;
-  font-size: 0.7rem;
-  line-height: 1.7;
-  color: var(--yl-muted);
 }
 
 /* 群聊卡片：白底卡片放在灰底通栏上。头像只在一组连续发言的第一条显示，
@@ -834,13 +809,13 @@ body {
 /* 逐条出场：javascripts/home-chat.js 给卡片加 yl-anim 并为每条消息算好 --yl-delay，
  * 卡片滚进视口后再加 is-playing 开始播放。没有 yl-anim 的卡片（脚本没跑、或系统要求
  * 减少动态效果）不受这两条规则影响，消息照常直接显示。 */
-.yl-chat.yl-anim .yl-msg {
+.yl-chat.yl-anim .yl-msg ~ .yl-msg {
   opacity: 0;
   transform: translateY(6px);
 }
 
-.yl-chat.yl-anim.is-playing .yl-msg {
-  animation: yl-rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) var(--yl-delay, 0s) forwards;
+.yl-chat.yl-anim.is-playing .yl-msg ~ .yl-msg {
+  animation: yl-rise 0.25s cubic-bezier(0.22, 1, 0.36, 1) var(--yl-delay, 0s) forwards;
 }
 
 .yl-home h2 + .yl-paths {
@@ -849,8 +824,8 @@ body {
 
 .yl-paths {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.8rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 2.4rem;
   margin-bottom: 3rem;
 }
 
@@ -858,9 +833,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
-  padding: 1.1rem 1.2rem;
-  border: 1px solid var(--yl-line);
-  border-radius: 0.8rem;
+  padding: 0.85rem 0.3rem;
+  border-top: 1px solid var(--yl-line);
   color: var(--yl-ink);
   transition: border-color 0.15s, background-color 0.15s;
 }
@@ -896,6 +870,16 @@ body {
   .yl-split {
     grid-template-columns: minmax(0, 1fr);
   }
+  .yl-hero__actions {
+    gap: 0.4rem;
+    margin-top: 1rem;
+  }
+  .md-typeset .yl-btn {
+    padding-inline: 0.65rem;
+  }
+  .yl-split {
+    gap: 1rem;
+  }
   .yl-hero__art {
     height: 18rem;
   }
@@ -918,7 +902,7 @@ body {
     padding: 0 0.8rem;
   }
   .yl-hero {
-    padding-top: 0.6rem;
+    padding: 0.6rem 0 1.2rem;
   }
 }
 
@@ -929,25 +913,27 @@ body {
   to   { opacity: 1; transform: none; }
 }
 
-/* 只给首屏和正文容器做一次进场，不挂滚动位置：长文阅读时反复触发的动效是干扰。 */
-.yl-hero__text,
-.yl-hero__art img,
-.md-content__inner {
-  animation: yl-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.yl-hero__art img {
-  animation-delay: 0.1s;
-}
-
-/* 系统开启「减少动态效果」时全部关掉：装饰性动效不该与无障碍设置对抗。 */
+/* 首屏和手册正文直接显示。用户在动画中途切换偏好时也应立即看到完整记录。 */
 @media (prefers-reduced-motion: reduce) {
-  .yl-hero__text,
-  .yl-hero__art img,
-  .md-content__inner {
+  .yl-chat.yl-anim .yl-msg ~ .yl-msg {
     animation: none !important;
+    transform: none;
+    opacity: 1;
   }
   .yl-path strong::after {
     transition: none;
   }
+}
+
+/* 旧链接保留原片段名，跳转时为固定页头留出空间。 */
+.yl-anchor {
+  display: block;
+  scroll-margin-top: 4rem;
+}
+
+/* 小屏保留菜单和工具按钮的点击区域，站名只显示「月璃」。 */
+@media screen and (max-width: 23em) {
+  .yl-brand__sub { display: none; }
+  .yl-brand { margin-right: 0; gap: 0.25rem; }
+  .yl-header__inner { gap: 0.1rem; }
 }

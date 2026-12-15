@@ -1,9 +1,9 @@
 # 屏幕感知
 
-屏幕感知由两个相互独立的开关控制，注意区分：
+默认配置下，月璃可以识别聊天里发来的图片，但不会截取桌面。要启用屏幕感知，先确认截图范围和能使用截图内容的会话。
 
-- `[vision]` 控制「看」：何时截屏、截取范围、发送至哪个模型。
-- `[perception]` 控制「说」：已获得的屏幕情境允许出现在哪些会话出口的提示词中。
+- `[vision]` 决定何时截图、截取哪块区域，以及把截图交给哪个模型。
+- `[perception]` 限制哪些会话的提示词可以使用识别结果。
 
 初始配置：`vision.enabled = false`、`vision.chat_image_enabled = true`、`perception.surfaces = ["desktop"]`。
 依赖：截屏仅发生在桌宠外壳中，桌面屏幕视觉因此还要求 `desktop_pet.enabled = true`；

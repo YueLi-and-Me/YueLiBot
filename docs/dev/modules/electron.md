@@ -1,10 +1,8 @@
 # electron —— 桌面外壳
 
-Electron 端只做平台层：桌宠窗口、托盘、屏幕捕获、键鼠活动采集、设置与日记
-窗口。业务真源（对话、记忆、人格、日程、模型调用）全在 Python 后端；本端
-**只连接**已在运行的后端，不启动也不终止它——进程入口是 Python，按
-`[desktop_pet] enabled` 决定是否拉起本外壳（见
-`src/core/services/host/desktop_shell.py`）。
+Python 后端根据 `[desktop_pet] enabled` 决定是否启动 Electron，入口见 `src/core/services/host/desktop_shell.py`。Electron 只连接已有后端，不控制后端的启停。
+
+窗口、托盘、屏幕捕获、键鼠活动采集、设置和日记窗口在 Electron 中实现。对话、记忆、人格、日程与模型调用都由 Python 处理。
 
 ## main —— 主进程
 
@@ -25,7 +23,7 @@ Electron 端只做平台层：桌宠窗口、托盘、屏幕捕获、键鼠活�
   规则刻意保守，优先降低误判率。
 - `electron/main/inputActivity.ts`
   全局键鼠活动聚合：只累计按键数、点击数、位移标量与最后输入时间，绝不记录
-  键值、字符、窗口内容或坐标原文——隐私红线写在这里。
+  键值、字符、窗口内容或原始坐标。
 
 ## main/platform —— 系统调用适配层
 
