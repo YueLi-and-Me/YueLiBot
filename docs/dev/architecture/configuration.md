@@ -1,15 +1,10 @@
 # 配置体系
 
-配置在系统里有两份存在形态：磁盘上的一组 TOML 文件，和内存里单一的 `Config`
-运行时视图（src/core/config/schema.py:1022）。前者有三个写入方（Electron 设置
-窗口、WebUI 保存接口、首次启动生成器），后者只有一个组装方
-（src/core/config/loader.py）。所有形态的定义收敛在
-src/core/config/schema.py 一份 Pydantic schema 上——类型、范围、字段关系、
-废弃字段、版本号都在这里，其余模块只消费结论。本文说明文件为什么这么分、
-一条配置从磁盘走到业务代码经过哪些关卡、版本升级如何不要求用户手改，
-以及为什么需要一条专门的校验门把两个运行时的写入器钉在一起。
+运行中的服务通过 `Config` 读取配置。`src/core/config/loader.py` 负责把磁盘上的 TOML 文件组装成这个对象。
 
-用户向的字段说明不在本文范围内，见[安装与配置](../../manual/deployment/install.md)与
+首次启动生成器、Electron 设置窗口和 WebUI 保存接口都能写入配置。三处共用 `src/core/config/schema.py` 中的 Pydantic 定义，包括类型、范围、字段关系、废弃字段和版本号。修改字段时，需要同时检查两个运行环境的写入结果和旧版文件的升级行为。
+
+各字段的用途和填写示例见[安装与配置](../../manual/deployment/install.md)与
 [config.example/README.md](https://github.com/YueLi-and-Me/YueLiBot/blob/main/config.example/README.md)。
 
 ## 1. 五份 TOML 的职责划分
@@ -58,7 +53,7 @@ features.toml 的开关 ──校验方向──> models.toml 对应任务的 mo
 adapter.toml ──> adapters/<插件>/_manifest.json（段名）+ config.toml（连接参数）
 ```
 
-- 任务候选是一个列表而不是一个模型名：失败按策略换人（sequential 顺序试、
+- 每项任务可以配置多个候选模型。调用失败后，路由器按策略切换模型（sequential 顺序试、
   random 摊流量、balance 逐轮轮询，schema.py:799-814）。除 chat 外的对话系
   任务留空即继承 chat 的全部候选（loader.py:42-45、159-169），因此拆分
   决策/表达这些槽位不要求用户先配模型——不配就是旧行为。
@@ -114,7 +109,7 @@ loader 的跨文件校验（loader.py:237-335）。逐条列：
 ## 4. 版本升级与字段退休
 
 版本号只有一个定义处：`CONFIG_VERSION`（schema.py:23），`InnerConfig`
-用 `Literal` 把它钉死（schema.py:48）。Electron 侧另有一份同名常量
+用 `Literal` 限定这个值（schema.py:48）。Electron 侧另有一份同名常量
 （electron/main/config.ts:45-48），两侧必须同步，schema.py:44-47 的注释
 把这列为改字段时的硬性纪律。升级由两条机制分工：
 

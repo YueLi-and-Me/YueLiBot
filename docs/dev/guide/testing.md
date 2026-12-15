@@ -1,6 +1,6 @@
 # 开发与验证
 
-常用命令、四条状态门的口径，以及无头自检能证明什么。
+调试整个应用时用 `uv run bot.py`。只改桌宠时，可以单独启动外壳并连接已经运行的后端。提交前还要按改动范围检查下方四项测试和无头启动结果。
 
 | 命令 | 作用 |
 | :--- | :--- |
@@ -78,12 +78,11 @@ uvx zensical@0.0.60 build --clean --strict   # CI 用的严格构建，断链与
 
 注意事项：
 
-- 导航在 `zensical.toml` 的 `nav` 中显式声明，新增页面时要加进去。首页只放首屏、一段能力介绍加群聊示例、六张入口卡片，不再列全部页面的目录表。
+- 导航在 `zensical.toml` 的 `nav` 中显式声明，新增页面时要加进去。首页保留群聊示例和常用文档链接，完整目录由导航栏提供。
 - 指向 `docs/` 之外的文件（配置模板、脚本、协议正文）一律写 GitHub 绝对链接。
   `docs_dir` 之外的文件不会进入站点产物，仓库内相对路径在站上必然是死链，严格构建会拦下。
 - 样式与动画在 `docs/stylesheets/extra.css`，首页群聊的逐条出场在 `docs/javascripts/home-chat.js`，图标与立绘在 `docs/images/`（表情头像在
-  `docs/images/faces/`，提示框按类型取用）。装饰性动效一律包在 `prefers-reduced-motion` 里，
-  改样式时不要破坏这条。
+  `docs/images/faces/`，提示框按类型取用）。新增动画时要检查 `prefers-reduced-motion`，确保关闭动效后内容仍然可见。
 - 模板覆盖在仓库根的 `docs-theme/`：页头、首页布局、正文页的字数与时长。首页的首屏文案写在
-  `docs/README.md` 的 front matter 里，群聊示例和入口卡片是正文里带 `yl-` 前缀类名的 HTML；群聊示例取自真实群聊，只隐去昵称、不改原话。
+  `docs/README.md` 的 front matter 里，群聊示例和常用链接是正文里带 `yl-` 前缀类名的 HTML；群聊示例取自真实群聊，只隐去昵称、不改原话。
   Zensical 的模板引擎不是 Python 的 Jinja2，字符串方法（如 `startswith`）不能用，要改用过滤器或 `in`。

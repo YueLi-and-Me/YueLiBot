@@ -1,8 +1,6 @@
 # features.toml：能力、感知出口与调试
 
-真实文件是 `config/features.toml`，可在「月璃设置」编辑。
-完整字段范围见[功能模板](https://github.com/YueLi-and-Me/YueLiBot/blob/main/config.example/features.toml)。
-功能开关与模型候选分别配置；启用前应满足相关依赖，保存后重启生效。
+在「月璃设置」中打开 `config/features.toml`，可以分别控制语音、视觉和调试功能。需要调用模型的功能还要在任务配置中指定模型。各字段的取值范围见[功能模板](https://github.com/YueLi-and-Me/YueLiBot/blob/main/config.example/features.toml)。保存后，按[配置总览](index.md)中的说明确认修改是否生效。
 
 ## 语音合成
 

@@ -1,8 +1,6 @@
 # 配置总览
 
-主体配置由五份 TOML 文件组成，修改时应按功能归属定位文件及其关联配置。
-默认真实配置位于项目根的 `config/`；模板在[配置示例目录](https://github.com/YueLi-and-Me/YueLiBot/blob/main/config.example/README.md)。
-模板仅用于参考，修改模板不会改变实际运行配置。
+月璃默认读取项目根目录 `config/` 下的五份 TOML 文件。先按下表找到要改的文件。[配置示例目录](https://github.com/YueLi-and-Me/YueLiBot/blob/main/config.example/README.md)里的模板可用来核对写法，修改模板不会影响运行中的月璃。
 
 ## 五份文件的分工
 
@@ -19,9 +17,11 @@ QQ 还有插件目录下的一份 `config.toml`，保存地址、QQ 身份和访
 主体四份内容配置使用统一版本；插件连接配置独立维护版本；选择文件仅声明插件。
 各类配置应保留对应版本号，不应统一修改。
 
-## 引用链决定修改顺序
+<span id="引用链决定修改顺序" class="yl-anchor"></span>
 
-读取时，从任务一路找到连接：
+## 厂商、模型和任务的配置顺序
+
+月璃按以下顺序查找任务使用的服务地址和密钥。
 
 ```text
 任务的 model_list → 模型的 name

@@ -1,8 +1,8 @@
 # 月璃设置
 
-直接在面板里编辑五份配置文件：读出当前值、改字段、存回文件。五份 TOML 的分工与
-交叉校验见[配置体系](../../dev/architecture/configuration.md)；逐字段的含义与
-默认值对照 [`config.example/`](https://github.com/YueLi-and-Me/YueLiBot/blob/main/config.example/README.md)。
+「月璃设置」按用途分组显示五份 TOML 配置。保存时，面板会把改动写回对应文件。
+
+文件之间的引用和校验规则见[配置体系](../../dev/architecture/configuration.md)。各字段的含义和默认值可在 [`config.example/`](https://github.com/YueLi-and-Me/YueLiBot/blob/main/config.example/README.md) 中核对。
 
 ## 页面结构
 
@@ -43,9 +43,9 @@ QQ 适配器段由所选适配器插件提供，段名随插件不同。
 `providers.toml` 的密钥只保存到本机文件，页面读取时不会回传明文，已配置的密钥
 显示为占位。
 
-两处不在本页改的东西：厂商与模型的日常编辑在[模型与厂商](models.md)页（写的是
-同一批文件，两边保存走同一套整体校验）；开发者命令的通道开关没有界面控件，只能
-手改 `features.toml` 的 `[developer]` 段后重启，见[开发者命令](developer.md)。
+厂商和模型也可以在[模型与厂商](models.md)中编辑。两个页面写入同一组文件，保存时使用相同的校验规则。
+
+面板没有开发者命令通道的开关。要启用它，请手动修改 `features.toml` 中的 `[developer]` 段并重启，具体步骤见[开发者命令](developer.md)。
 
 ## 改完怎么验证
 
@@ -58,12 +58,9 @@ QQ 适配器段由所选适配器插件提供，段名随插件不同。
 
 ## 重启的影响
 
-「重启后端」会让面板与 QQ 适配器短暂离线，进程拉起后自动恢复，无需人工干预；
-正在进行的会话回合会在重启处中断，属正常现象。周期性重启没有必要——改了才重启，
-没改就不动。
+重启会中断正在处理的对话，建议等月璃回复完再操作。面板和 QQ 适配器会短暂离线，后端启动后自动恢复。无需定期重启。
 
 ## 改坏了怎么办
 
-加载期校验会指名道姓报出问题字段，面板保存前的校验已经挡掉大多数。文件被改到
-面板打不开时，直接编辑 `config/` 下对应 TOML，或对照
+面板会在保存前校验配置。如果后端启动失败，按终端提示找到有问题的字段。面板无法打开时，直接编辑 `config/` 下对应 TOML，或对照
 [`config.example/`](https://github.com/YueLi-and-Me/YueLiBot/blob/main/config.example/README.md)恢复该字段的默认写法。

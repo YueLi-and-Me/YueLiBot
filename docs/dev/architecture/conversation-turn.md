@@ -1,15 +1,12 @@
 # 一次回合的完整链路
 
-一条入站消息到一条出站气泡之间，数据依次穿过：平台适配器、HTTP 入口、归属解析、
-入口门控、每会话缓冲、批次门控、上下文组装、Conversation Agent 决策、流式解析与
-副作用、出站投递。本文按这个顺序说明每一步的判定依据与失败分支。分层与进程关系
-见[架构总览](overview.md)，这里只展开回合内部。
+排查一条消息为什么没有回复，先判断它停在哪一步。适配器把消息送到 HTTP 入口后，后端解析发送者和会话，检查是否接收，再把消息放进对应会话的缓冲区。
 
-「回合」（turn）是这套链路的基本单位：一批同发送者的消息唤醒一次决策与生成，
-全程挂在一个单调递增的回合 ID 下。回合 ID 的起点由事件账本里已出现的最大 ID 播种
-（`src/core/services/chat/service.py:472` 的 `max_turn_id`，分配见 `_next_turn`
-`service.py:2264`），重启后不与历史回合撞号——观察面板按 turnId 聚合，撞号会把
-不同启动的对话并成一张卡。
+一批消息就绪后，后端检查能否进入回合，组装上下文，交给 Conversation Agent 决策。决定回复时，再流式解析结果、执行相关操作并投递消息。各进程的职责见[架构总览](overview.md)。
+
+后端按回合（turn）组织决策和回复。一次回合可以处理一批消息。观察面板按 turnId 汇总事件，因此重启后也要保证新旧回合的编号不重复。
+
+启动时，`src/core/services/chat/service.py:472` 的 `max_turn_id` 读取事件账本中已有的最大编号。`_next_turn`（`service.py:2264`）从这个值开始递增分配。
 
 ```
 适配器(NapCat/SnowLuma 等协议端)
@@ -25,7 +22,7 @@
                               |
                         _poll_loop / _tick (0.1s 心跳兜底)
                               |
-                    取同发送者前缀批次 -> claim_stream 占用
+                    按会话模式取出一批消息 -> claim_stream 占用
                               |
                         _start_turn: 回合任务(异步)
                               |
@@ -119,8 +116,9 @@ force 且正在休眠时，先保留门控时的 asleep 审计事实，再打断
 0.1 秒心跳兜底（`CHAT_POLL_INTERVAL_S`，`src/core/services/chat/constants.py:20`）。
 `_tick` 的关键判定：
 
-- 只取缓冲头部「连续同一发送者」的前缀作为一个批次（`service.py:736-746`）。
-  群聊里不同人的关系与事实彼此独立，混批会把 A 的话说给 B 的上下文。
+- 普通模式只从缓冲区开头取出同一发送者的连续消息（见 `service.py` 的取批逻辑）。
+- 群聊开启 `scene_batching` 且由 Agent 实际决策时，会一起处理缓冲区内多位群友的消息。旧流程和 shadow 模式仍按发送者分批。
+- 合批时，每条入站事件保留自己的发送者和消息编号。主要对话对象用于判断是否开口。决策选定目标后，`_reply_target_context` 根据 `target_message_ids` 的第一条消息绑定实际回复对象。目标不在当前批次会抛出 `ValueError`。
 - stream 一次只跑一个回合：`claim_stream`（`service.py:1384`）占用失败就跳过本
   tick，缓冲不动。占用分 reply / proactive 两个驱动源，跨源抢占失败才记
   `turn_competition` 事件；同源空转不记，否则 0.1 秒轮询会淹没有效事件。
@@ -279,7 +277,7 @@ text / sayEnd / mood / promise / emoji / decision 事件。`_consume_events`
 - silent：群聊里把 stream 加入 `_follow_up_declined`，关闭自然回应窗口——「看过
   并决定不接」这个事实替代了回复计数成为窗口的关闭条件（`service.py:2792-2798`）。
   不产生任何用户可见输出，只落行动决策事件。
-- wait：批次退回缓冲头部、扩展触发累计加回去、登记等待水位，三件事缺一不可
+- wait：将批次放回缓冲区头部，恢复扩展触发计数，并记录等待水位
   （`_hold_batch_for_wait`，`service.py:2910`）。群聊无新消息就一直等；私聊等过
   `DIRECT_WAIT_TIMEOUT_S`（10 秒，`constants.py:55`）由 `_tick` 强制重开，且该轮
   动作集里没有 wait——等一次的约束写在动作空间里，不需要循环计数器。

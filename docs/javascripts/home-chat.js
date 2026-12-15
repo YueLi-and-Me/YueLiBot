@@ -11,8 +11,8 @@
 
 (function () {
   // 群友消息之间、她的回复之前的间隔，单位秒。
-  var USER_GAP = 0.5;
-  var HER_GAP = 0.9;
+  var USER_GAP = 0.18;
+  var HER_GAP = 0.33;
 
   /**
    * 给页面上的群聊卡片挂上出场动画。
@@ -21,23 +21,26 @@
    * 消息保持原样直接显示；只有加了 yl-anim 的卡片才会被样式表隐藏，
    * 所以脚本失效时内容不会消失。
    */
+  var observer;
   function setup() {
+    // 即时导航会替换正文，解绑上一页尚未进入视口的卡片。
+    if (observer) observer.disconnect();
     var chats = document.querySelectorAll(".yl-chat");
     if (!chats.length) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     if (!("IntersectionObserver" in window)) return;
 
-    var observer = new IntersectionObserver(function (entries) {
+    observer = new IntersectionObserver(function (entries) {
       entries.forEach(function (entry) {
         if (!entry.isIntersecting) return;
         entry.target.classList.add("is-playing");
         observer.unobserve(entry.target);
       });
-    }, { threshold: 0.35 });
+    }, { threshold: 0.1 });
 
     chats.forEach(function (chat) {
-      var delay = 0.2;
-      chat.querySelectorAll(".yl-msg").forEach(function (msg) {
+      var delay = 0;
+      chat.querySelectorAll(".yl-msg ~ .yl-msg").forEach(function (msg) {
         delay += msg.classList.contains("yl-msg--her") ? HER_GAP : USER_GAP;
         msg.style.setProperty("--yl-delay", delay.toFixed(2) + "s");
       });

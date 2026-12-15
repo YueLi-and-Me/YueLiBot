@@ -1,8 +1,8 @@
 # 可观测性
 
-接续[架构总览](overview.md)的分层，本文只展开 `observe/` 与 `logging/` 两个包，以及它们在
-`services/console/`、`services/dev/`、`api/` 里的消费方。回答三件事：日志与事件账本
-为什么是两套东西；一条管线事件从产生到呈现走过哪些组件；事后能把一个回合还原到什么程度。
+查某一轮对话的处理顺序和重放数据，用 `observe/` 的事件账本。查进程报错和运行环境，用 `logging/` 的日志。
+
+`services/console/`、`services/dev/` 和 `api/` 分别读取这些记录，用于控制台输出、开发调试和面板展示。它们在后端的位置见[架构总览](overview.md)。
 
 ## 两套记录，两种读者
 
@@ -40,7 +40,7 @@
    都安全。连接与保留策略在启动时装配（`src/main.py:620`，取自 features.toml 的
    `[log]` 段），保留按「每写 500 条清理一次」批处理（store.py:22、154），而不是每
    条事件都跑一遍全量检查。
-2. `emit()` 是唯一收敛点（`src/core/observe/events.py:217`）。它做三件事：把当前
+2. `emit()` 是统一的事件入口（`src/core/observe/events.py:217`）。它先把当前
    上下文绑定的来源元数据合并进事件；剥离 `seq`、`at`、`stage` 等保留字段，调用方
    无法伪造它们（events.py:23、245）；按类型分流——`LIVE_ONLY_KINDS`
    （`llm_chunk`、`foreground`）只实时广播、不落账，其余写入账本。收敛在一个函数
@@ -111,7 +111,7 @@ expression、generating、dispatching、replied、failed），冻结有两层含
    这些迟到的调用会追加进旧缓冲，被下一轮的面板当成本轮调用显示。缓冲关闭后它们拿
    到 `False`，改走独立展示。
 4. 收集的唯一写入点在路由层。`ExchangeRecorder.write()`
-   （`src/core/llm_models/router.py:143`）在每次调用收尾时统一做三件事：`dump_exchange`
+   （`src/core/llm_models/router.py:143`）在每次调用结束时执行以下操作：`dump_exchange`
    落盘、`emit('prompt_record')` 把路径写回账本、`note_model_call()` 交给回合面板；
    返回 `False` 时立即 `render_model_call()` 独立成框（router.py:188）。「收集与否
    由返回值决定」保证一次响应只打印一次，不会既进轮末面板又单独打印。

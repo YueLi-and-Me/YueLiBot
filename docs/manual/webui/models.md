@@ -1,8 +1,8 @@
 # 模型与厂商
 
-模型设置负责厂商与模型表，功能分配负责每个任务的候选模型；改完点「保存配置」，
-再点「重启后端」才生效。文件本体是 `config/models.toml` 与 `config/providers.toml`，
-字段语义见[配置体系](../../dev/architecture/configuration.md)。
+在「模型设置」添加厂商和模型，再到「功能分配」选择每项任务可以使用的模型。点击「保存配置」后，按[配置总览](../configuration/index.md)确认是否需要重启后端。
+
+这两页修改的是 `config/models.toml` 和 `config/providers.toml`。字段说明见[配置体系](../../dev/architecture/configuration.md)。
 
 页面顶部三个按钮贯穿两个标签页：「重新读取」丢弃当前改动，「保存配置」写文件，
 「重启后端」弹确认框后重启后端进程并刷新页面。顶部还有两个视觉开关：「桌面视觉」

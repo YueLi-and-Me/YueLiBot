@@ -1,9 +1,6 @@
 # core/db —— SQLite 连接、表结构与迁移链
 
-数据库层真源：进程唯一的写连接、全部表结构的 DDL、以及把任意历史版本的库推进
-到当前结构的迁移链。不引入 ORM，Python 侧直接以 sqlite3 执行 DDL；上层服务
-（记忆存储、平台注册表、人格状态）拿到的是连接或自己实现的访问接口，本包不管
-业务查询的语义。
+本包管理进程内唯一的写连接、建表用的 DDL 和旧库升级所需的迁移链。Python 直接通过 sqlite3 执行 SQL，不依赖 ORM。记忆、平台注册表和人格服务使用连接或各自的访问接口实现业务查询。
 
 ## 职责边界
 
@@ -24,7 +21,7 @@
   给 `migrations/manager.py`，保证已有库先备份、再判版本、后变更。测试可传
   `:memory:` 建隔离库。
 - `src/core/db/schema.py`
-  全部表结构的唯一真源：`DDL`（业务表与索引、contentless FTS5 全文索引、种子
+  所有表的结构都定义在这里：`DDL`（业务表与索引、contentless FTS5 全文索引、种子
   数据 `SEED`）与事件账本的 `EVENTS_DDL`。表覆盖平台归属（persons、streams、
   identities、group_memberships、messages）、记忆（facts、episodes、knowledge、
   jargon、expressions、memory_nodes 等）、人格（persona、persona_bond、
@@ -128,5 +125,4 @@
 
 本包只依赖标准库与 `src/core/logging`。唯一指向业务的引用是
 `src/core/db/migrations/v18_to_v19.py` 引 `src/core/memory/decay.py` 的类别
-常量与半衰期函数——保证迁移口径与运行期衰减模型一致，方向是迁移依赖业务
-常量，业务模块一律不依赖迁移代码。
+常量与半衰期函数。这样，迁移时计算的结果与运行时一致。业务模块不能反向依赖迁移代码。

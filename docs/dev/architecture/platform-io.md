@@ -1,10 +1,12 @@
 # 平台抽象与适配器
 
-本文说明平台接入层的形状：核心如何用同一套出口契约同时服务桌面的流式出口和 QQ 的整句出口，一条外部消息如何解析到具体的人，QQ 适配器为什么是独立进程，以及适配器插件协议长什么样、按什么顺序加载。进程治理的总体格局见[架构总览](overview.md)；门控、缓冲与回合内部的判定在[一次回合的完整链路](conversation-turn.md)，本文不重复，只展开出口与归属这两个边界。
+桌面端可以逐段显示回复，QQ 要等一句话完整后再发送。两者共用同一套接口，具体投递方式由各自的适配器实现。接收消息时，平台层还需要把外部账号和会话映射到内部记录。
+
+QQ 适配器作为独立进程运行。进程关系见[架构总览](overview.md)，消息进入缓冲区后的处理见[一次回合的完整链路](conversation-turn.md)。
 
 ## 1. 一套出口契约，两种投递形态
 
-对话产出在核心内部只有一种：解析器吐出的事件流（`SayEvent` / `TextEvent` / `SayEndEvent` / `MoodEvent` 等）。两种出口的差别不在产出端，而在投递端消费这同一份产出的方式：
+解析器将对话输出转换为事件流（`SayEvent` / `TextEvent` / `SayEndEvent` / `MoodEvent` 等）。桌面与 QQ 分别按各自的投递方式处理这些事件。
 
 1. 桌面出口是流式的。`src/core/services/chat/outbound.py:131` 的 `_emit_parse_event` 把解析事件逐个转成 `chat.event` 载荷推给桌面客户端，且只在 `context.stream.platform == 'desktop'` 时生效（同文件 148-149 行）。桌面那边拿到的是情绪、语气词、逐段文本这类表现层增量，Electron 主进程以 `client=desktop` 订阅（`electron/main/python/client.ts:283`），转发给渲染层。
 2. QQ 出口是整句的。`_dispatch_outbound`（`src/core/services/chat/outbound.py:195`）把已经按 `<say>` 边界切好的分句一次性打包成 `OutboundMessage`，交给 `PlatformBroker`（`src/core/platform_io/broker.py:21`）按 stream 单播到平台驱动。
@@ -44,7 +46,9 @@ owner 的 QQ 号不是猜出来的。适配器每次连上主体后调 `link_own
 
 另有一条只读入口 `resolve_existing_context`（registry.py:324）给状态通知用：这类事件通常只有外部标识、没有昵称名片，既不为瞬时通知创建 person/stream，也不拿空值覆盖已有身份；会话或身份尚未建立就返回 `None`。它的实际使用者是「对方正在输入」通知：适配器提交到 `/platform/typing`（`src/platforms/onebot11/backend.py:206`，主体侧 `src/core/api/http.py:874`），主体只据此决定是否追问一次，不为这条瞬时事实留下任何归属记录。
 
-昵称与群名片在归属体系里是两个字段，不许合并。适配器侧为此保留两个查询：`_query_display_name`（`src/platforms/onebot11/runner.py:396`）做「名片优先、否则昵称」的合并，只用于渲染正文里的 `@`；`_query_member_identity`（runner.py:428）把昵称和名片分开返回，用于入站提交。合并后再拆会把「没有名片」写成「名片等于昵称」，或把有名片的人抹空（runner.py:433-438）。同一个约束解释了戳一戳为什么要先查成员信息再提交（runner.py:899-915）：通知本身不带昵称名片，拿空值提交等于清除发起者已存的名片，查不到就整条放弃。
+QQ 消息入库时，`qq_message_sources` 保存该条消息的来源快照。读取历史对话时可以按消息编号查到当时的身份，群友改名后仍能区分新旧称呼。快照只能证明有记录的那次发言，不能据此推断所有缺少来源信息的旧消息。
+
+账号昵称由同一账号共用，群名片则可能在每个群都不同。适配器分别查询这两个字段：`_query_display_name`（`src/platforms/onebot11/runner.py:396`）做「名片优先、否则昵称」的合并，只用于渲染正文里的 `@`；`_query_member_identity`（runner.py:428）把昵称和名片分开返回，用于入站提交。合并后再拆会把「没有名片」写成「名片等于昵称」，或把有名片的人抹空（runner.py:433-438）。同一个约束解释了戳一戳为什么要先查成员信息再提交（runner.py:899-915）：通知本身不带昵称名片，拿空值提交等于清除发起者已存的名片，查不到就整条放弃。
 
 适配器进程内还有一层显示名缓存 `_display_names`（runner.py:110-111），键是 (群号, QQ 号)——群名片按群独立，不能跨群复用；上限 512 条按插入序淘汰（runner.py:60-65）。
 

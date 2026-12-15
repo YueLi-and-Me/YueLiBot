@@ -1,7 +1,7 @@
 # models.toml：模型目录与任务分档
 
-真实文件是 `config/models.toml`。先在[厂商配置](providers.md)建立连接，再添加模型。
-面板「模型与厂商」维护目录，「功能分配」给任务选择候选。
+添加模型前，先在[厂商配置](providers.md)里填好地址和密钥，再编辑 `config/models.toml`。
+使用面板时，在「模型与厂商」添加模型，再到「功能分配」为每项任务选择候选模型。
 逐字段说明见[模型模板](https://github.com/YueLi-and-Me/YueLiBot/blob/main/config.example/models.toml)。
 
 ## 模型名、真实 ID 与连接
@@ -129,7 +129,7 @@ vision、video、tts、embedding 不继承 chat；候选列表为空时，对应
 它不是完整一轮对话的总时长，也不是前端打字气泡的等待上限。
 
 `slow_threshold_ms` 默认 8000，只记录响应偏慢，不会在 8 秒时主动切换。
-它必须小于首字超时，设 0 才是关闭慢响应记账。
+它必须小于首字超时，设为 0 可关闭慢响应统计。
 厂商的 `timeout_ms` 管网络连接与读取，默认 120000，见[厂商配置](providers.md)。
 仅增大网络超时，不会延长任务自身配置的首字等待窗口。
 已经输出的普通流式内容不会因中途断流而从头自动重试，以免重复输出。

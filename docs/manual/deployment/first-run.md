@@ -1,8 +1,10 @@
 # 第一次启动与配置
 
-第一次启动分两趟：第一趟同意协议、生成配置文件；填上 API Key 之后第二趟才真正跑起来。
+首次运行 `uv run bot.py` 会生成配置文件。填好 API Key 后，再运行一次相同的命令启动月璃。
 
-## 第一趟：同意协议
+<span id="第一趟同意协议" class="yl-anchor"></span>
+
+## 阅读用户协议
 
 在项目目录里执行：
 
@@ -15,7 +17,7 @@ uv run bot.py
 [AGREEMENT.md](https://github.com/YueLi-and-Me/YueLiBot/blob/main/AGREEMENT.md)。
 
 输入之后，程序在 `config/` 下生成五份配置文件，然后退出。
-**退出码是 1，这是正常的**，不是报错。
+如果终端提示还缺少配置，退出码为 1 是预期行为。按下面的步骤补全配置即可。
 
 ## 找到配置文件
 
@@ -30,11 +32,11 @@ uv run bot.py
 | `features.toml` | 语音、视觉、表情包等功能开关 |
 | `adapter.toml` | 用哪个 QQ 适配器 |
 
-这些是纯文本文件，**用记事本就能改**：右键文件 → 打开方式 → 记事本。
+这些文件可用任意纯文本编辑器打开。在 Windows 上，右键点击文件，选择「打开方式 → 记事本」。
 
 ## 填 API Key
 
-现在只需要改一个地方。用记事本打开 `providers.toml`，找到这一行：
+使用默认厂商时，只需用文本编辑器打开 `providers.toml`，找到这一行：
 
 ```toml
 api_key = ""
@@ -46,12 +48,14 @@ api_key = ""
 api_key = "sk-你的Key"
 ```
 
-`Ctrl+S` 保存，关掉记事本。**其他行不用动** —— 厂商地址和六个模型都已按阿里云百炼填好。
+按 `Ctrl+S` 保存。模板已填好阿里云百炼的地址和六个模型。
 
 还没有 Key 就到[百炼控制台](<https://bailian.console.aliyun.com/>)开通并创建一个，
 形如 `sk-xxxxxxxx`。想换别的厂商见 [providers.toml](../configuration/providers.md)。
 
-## 第二趟：启动
+<span id="第二趟启动" class="yl-anchor"></span>
+
+## 启动后端
 
 再执行一次：
 

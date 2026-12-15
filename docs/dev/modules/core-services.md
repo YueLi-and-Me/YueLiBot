@@ -1,10 +1,8 @@
 # core/services —— 业务服务组合层
 
-把内核各包组合成可运行的业务：对话回合的编排、媒体支路、后台维护、控制台
-呈现、子进程宿主与开发者工具。决策的语义在 `src/core/agent/`
-（见 [core/agent](core-agent.md)），记忆的算法在 `src/core/memory/`
-（见 [core/memory](core-memory.md)），本包负责「什么时候调用谁、失败怎么记账、
-结果怎么投递」。
+一次对话回合中，服务层调用 [core/agent](core-agent.md) 做决策，调用 [core/memory](core-memory.md) 读写记忆，并处理失败记录和消息投递。两个模块分别位于 `src/core/agent/` 和 `src/core/memory/`。
+
+媒体处理、后台维护、控制台展示、子进程管理和开发工具也由服务层协调。
 
 ## 职责边界
 

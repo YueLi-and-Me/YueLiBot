@@ -1,13 +1,12 @@
 # 下载与安装
 
-**先确认**：Windows 10 / 11 或 Linux；磁盘留 3 GB；一个模型厂商的 API Key
-（见[环境要求](requirements.md)）。
+安装前请准备 Windows 10 / 11 或 Linux、至少 3 GB 可用空间和模型厂商的 API Key。详细版本见[环境要求](requirements.md)。
 
-**项目目录不要放在 C 盘** —— 桌面外壳拒绝把运行时文件写进系统盘，放 C 盘以后开桌宠会直接报错。
+如果要用 Windows 桌宠，请将项目放在 C 盘以外的目录。桌面外壳会拒绝向系统盘写入运行时文件。
 
 ## 安装 uv
 
-uv 负责装依赖、准备 Python，**不用自己装 Python**。
+uv 会下载项目所需的 Python 版本并安装依赖。
 
 === "Windows"
 

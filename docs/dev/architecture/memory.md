@@ -1,10 +1,8 @@
 # 记忆系统
 
-记忆的真源是 SQLite 里的几张表，算法全部在 `src/core/memory/` 的纯函数与
-`MemoryStore` 方法里。本文说明三层记忆各存什么、一条数据从写入到召回走的
-路径、召回怎么打分、遗忘曲线怎么生效、联想扩散在什么时候介入。层号口径以
-`src/core/memory/store.py` 的小节注释与 `src/core/db/schema.py` 为准。
-进程与分层边界见[架构总览](overview.md)，本文不重复。
+要查一条记忆为什么没有被召回，先看 SQLite 中有没有这条记录，再检查检索范围、评分和衰减结果。联想扩散还可能带回与候选有关联的其他记忆。
+
+`MemoryStore` 和相关算法位于 `src/core/memory/`。各层的编号与表结构以 `src/core/memory/store.py` 的分节注释和 `src/core/db/schema.py` 为准。进程关系见[架构总览](overview.md)。
 
 ## 一、各层存什么
 
@@ -254,10 +252,10 @@
    （停机期间边照常衰减），之后每 6 小时轮询。与事实的 sweep 不共用调度点
    的原因写在 edge_decay.py:4-10。
 
-## 七、不在本文范围
+<span id="七不在本文范围" class="yl-anchor"></span>
 
-- 事实的人工管理界面与撤销链：`src/core/memory/curate.py` 与
-  `fact_operations` 流水，本文只在失效入口处提及。
-- 反馈纠错链路（`memory_feedback_*` 表、`needs_rebuild` 屏蔽）与黑话、表达
-  学习：各自消费 messages 但有自己的文档归属。
-- 高频词表 `high_frequency.py` 服务于黑话打分，与召回主链路无关。
+## 七、相关模块
+
+- 手动管理事实及撤销操作的实现见 `src/core/memory/curate.py`，操作记录保存在 `fact_operations`。
+- 反馈纠错通过 `memory_feedback_*` 表记录，并用 `needs_rebuild` 屏蔽待重建的数据。纠错、黑话学习和表达学习分别读取 messages。
+- `high_frequency.py` 中的高频词表用于黑话打分，不参与记忆召回。
