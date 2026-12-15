@@ -60,15 +60,15 @@ def test_subject_lists_group_cards_after_account_name(db):
     people = _seed_people(db)
     naming = _Naming(db, '兄妹')
 
-    assert naming._profile_subject(people['contact'].id) == '雨后（群名片：雨后在摸鱼）'
-    assert naming._profile_subject(people['owner'].id) == '凌白'
+    assert naming._profile_subject(people['contact'].id) == '[QQ=257 身份=群成员] 雨后（群名片：雨后在摸鱼）'
+    assert naming._profile_subject(people['owner'].id) == '[QQ=787 身份=主人] 凌白'
 
 
 def test_relation_note_assigns_relationship_to_owner_only(db):
     _seed_people(db)
 
     assert _Naming(db, '兄妹')._profile_relation_note() == (
-        '凌白和她是兄妹关系，这层关系只属于凌白本人。'
+        '[QQ=787 身份=主人] 凌白和她是兄妹关系，这层关系只属于[QQ=787 身份=主人] 凌白本人。'
     )
     assert _Naming(db, '')._profile_relation_note() == ''
 
@@ -82,7 +82,7 @@ def test_impression_name_matches_history_naming(db):
     in_direct = ConversationContext(stream=people['direct'], person=contact)
 
     # 群聊记录按群名片称呼，私聊按账号名，标注必须与之一致。
-    assert naming._impression_name(contact.id, in_group) == '雨后在摸鱼'
+    assert naming._impression_name(contact.id, in_group) == '[QQ=257 身份=群成员] 雨后在摸鱼'
     assert naming._impression_name(contact.id, in_direct) == '雨后'
 
 
@@ -111,8 +111,8 @@ async def test_generation_prompt_names_subject_and_owner_relation(db):
     )
 
     system_prompt = provider.requests[0][0]['content']
-    assert '整理她对「雨后（群名片：雨后在摸鱼）」的印象' in system_prompt
-    assert '凌白和她是兄妹关系，这层关系只属于凌白本人。' in system_prompt
+    assert '整理她对「[QQ=257 身份=群成员] 雨后（群名片：雨后在摸鱼）」的印象' in system_prompt
+    assert '[QQ=787 身份=主人] 凌白和她是兄妹关系，这层关系只属于[QQ=787 身份=主人] 凌白本人。' in system_prompt
 
 
 def test_each_injected_profile_is_labeled_with_its_owner(db):
@@ -138,5 +138,5 @@ def test_each_injected_profile_is_labeled_with_its_owner(db):
         impressions=injected,
     )
 
-    assert '关于雨后在摸鱼：\n印象：他爱聊游戏' in prompt
-    assert '关于凌白：\n印象：他是我哥' in prompt
+    assert '关于[QQ=257 身份=群成员] 雨后在摸鱼：\n印象：他爱聊游戏' in prompt
+    assert '关于[QQ=787 身份=主人] 凌白：\n印象：他是我哥' in prompt

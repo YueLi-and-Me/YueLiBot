@@ -483,8 +483,8 @@ def test_group_history_prefix_is_added_only_when_reading(
     second_stamp = datetime.fromtimestamp((NOW + 1) / 1000).strftime('%H:%M')
     direct_stamp = datetime.fromtimestamp((NOW + 2) / 1000).strftime('%m-%d %H:%M')
     assert group_history == [
-        {'role': 'user', 'content': f'{first_stamp} 小李: 第一句'},
-        {'role': 'user', 'content': f'{second_stamp} 小王: 第二句'},
+        {'role': 'user', 'content': f'{first_stamp} [QQ=10001 身份=群成员] （当前名）小李: 第一句'},
+        {'role': 'user', 'content': f'{second_stamp} [QQ=10002 身份=群成员] （当前名）小王: 第二句'},
     ]
     assert stored_rows == [('第一句',), ('第二句',)]
     assert direct_history == [{'role': 'user', 'content': f'{direct_stamp} 私聊原句'}]

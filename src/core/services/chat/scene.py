@@ -14,6 +14,7 @@ from src.core.agent.observer import SceneSnapshot
 from src.core.logging.logger import get_logger
 from src.core.memory.store import StoredMessage
 from src.core.observe import events as trace
+from src.core.platform_io.registry import qq_message_text
 from src.core.platform_io.types import ConversationContext
 
 from .constants import SCENE_WINDOW_MESSAGES
@@ -140,9 +141,8 @@ class SceneObservationMixin:
             else:
                 if message.sender_person_id is None:
                     raise RuntimeError('情景分析的用户消息缺少发送者人物 ID')
-                speaker = self._registry.stream_display_name(
-                    message.sender_person_id,
-                    context.stream.id,
+                speaker = self._registry.prompt_sender(
+                    message.sender_person_id, context.stream.id, message.message_id,
                 )
-            lines.append(f'{speaker}: {strip_say_tags(message.content)}')
+            lines.append(f'{speaker}: {qq_message_text(strip_say_tags(message.content))}')
         return lines

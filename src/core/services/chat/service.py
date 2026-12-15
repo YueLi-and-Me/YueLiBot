@@ -90,7 +90,9 @@ from src.core.agent.history import (
 )
 from src.core.agent.parser import (
     EmojiEvent,
+    MoodEvent,
     ParseEvent,
+    PromiseEvent,
     ResponseParser,
     ResponseProtocolError,
     SayEndEvent,
@@ -542,7 +544,7 @@ class ChatService(
                         # 跨人物召回会带回从未在本平台出现的人物，显示名解析
                         # 需要「本平台查不到就退回任一平台身份」的宽容变体，
                         # 否则桌面端问到只有 QQ 身份的人会让整次检索抛错。
-                        self.memory, self._registry.stream_display_name_or_any, db,
+                        self.memory, self._registry.prompt_sender_or_any, db,
                         private_in_group=self._private_facts_in_group,
                         # 与 context_build 的情节召回同一个开关表达式：纠错屏蔽
                         # 只堵住直接召回而放过联想扩散，等于没堵。
@@ -563,7 +565,7 @@ class ChatService(
             self._tool_registry.bind_action_executor(
                 'inspect',
                 CognitiveToolExecutor(
-                    InspectAction(self.memory, self._registry.stream_display_name)
+                    InspectAction(self.memory, self._registry.prompt_sender)
                 ),
             )
             self._tool_registry.bind_action_executor(
@@ -716,7 +718,7 @@ class ChatService(
         # 是否对模型可见仍由每轮认知预算控制，因此可以从零预算直接热开启。
         self._tool_registry.configure_action_executor(
             'recall', CognitiveToolExecutor(RecallAction(
-                self.memory, self._registry.stream_display_name_or_any, self._db,
+                self.memory, self._registry.prompt_sender_or_any, self._db,
                 private_in_group=self._private_facts_in_group,
                 exclude_pending_rebuild=(
                     cfg.memory_feedback.enabled and cfg.memory_feedback.episode_query_block_enabled
@@ -726,7 +728,7 @@ class ChatService(
             )),
         )
         self._tool_registry.configure_action_executor(
-            'inspect', CognitiveToolExecutor(InspectAction(self.memory, self._registry.stream_display_name)),
+            'inspect', CognitiveToolExecutor(InspectAction(self.memory, self._registry.prompt_sender)),
         )
         self._tool_registry.configure_action_executor(
             'consult', CognitiveToolExecutor(ConsultAction(
@@ -1086,6 +1088,7 @@ class ChatService(
             text,
             accepted_at,
             inbound.external_message_id,
+            source=inbound.context,
         )
         # 观察必须后于落库：它要拿与落库行一致的 message_id。
         self._plugins.observe_inbound(stream_id, message_id, inbound)
@@ -1490,8 +1493,8 @@ class ChatService(
         """
         if not batch:
             raise ValueError('回复批次不能为空')
-        # 按场面取批时一批可能有几个人：这一轮的对方（好感度结算、主人专属信号、来源标记）
-        # 取主要对象。按人取批仍取末条：同一个人中途换了群名片时，来源信息以最新一条为准。
+        # 多人取批时主要对象用于门控与来源记录，实际关系和好感度在决策选定目标后绑定。
+        # 按人取批仍取末条：同一个人中途换了群名片时，来源信息以最新一条为准。
         context = (
             self._primary_message(batch)
             if self._batches_by_scene(batch[-1].context)
@@ -1541,12 +1544,18 @@ class ChatService(
             source_label=source,
             bot_name=self._bot_display_name,
         )
+        # 回合级事件保留主要对象。逐条入站事件必须覆盖整套发送者字段，
+        # 否则多人合批、取消后重新取批都会把同一条消息记到不同的人名下。
         for message in batch:
             trace.emit(
                 'user_input',
                 turnId=turn,
+                messageId=message.message_id,
+                personId=message.context.person.id,
+                personKind=message.context.person.kind,
                 text=message.text,
                 externalMessageId=message.external_message_id or '',
+                **self._sender_metadata(message.context),
             )
         if context.stream.platform == 'desktop':
             await self._emit(stream_id, 'chat.start', {
@@ -1781,7 +1790,8 @@ class ChatService(
                         self._follow_up_declined.add(context.stream.id)
                         for message in materialized_batch:
                             self._emit_group_observation(
-                                message,
+                                message.context,
+                                message.message_id,
                                 action.reason,
                                 message.text,
                                 message.external_message_id,
@@ -3222,6 +3232,23 @@ class ChatService(
                 ids.append(person_id)
         return ids
 
+    def _reply_target_context(
+        self,
+        prepared: _PreparedTurnContext,
+        head: DecisionHead,
+        batch: List[_BufferedMessage],
+    ) -> Tuple[_PreparedTurnContext, Tuple[str, str] | None]:
+        """按决策选中的消息绑定真实回复对象，保留原批次的历史与检索结果。"""
+        if not head.target_message_ids:
+            return prepared, None
+        target_id = head.target_message_ids[0]
+        target = next((message for message in batch if message.message_id == target_id), None)
+        if target is None:
+            raise ValueError(f'回复目标消息 {target_id} 不在当前批次中')
+        context = target.context
+        name = self._registry.prompt_sender(context.person.id, context.stream.id, target_id)
+        return replace(prepared, context=context, reply_target_id=target_id), (name, target.text)
+
     async def _run_shadow_decision(
         self,
         context: ConversationContext,
@@ -3279,8 +3306,9 @@ class ChatService(
                 mind=head.mind,
                 materials=materials,
             )
+            replyer_prepared, _ = self._reply_target_context(prepared, head, batch)
             replyer_context = self._render_prepared_context(
-                prepared,
+                replyer_prepared,
                 render_params=render_params,
                 reply_length=head.length,
                 protocol_text=replyer_protocol,
@@ -3413,10 +3441,10 @@ class ChatService(
             )
         if not acted:
             return
-        # 本回合确实产出过可见产物，才结算这一次。
+        # 本回合确实产出过可见产物，才对实际回应的人结算这一次。
         try:
             self.persona.apply_turn(
-                context.person.id,
+                sink.context.person.id,
                 current_time(),
                 weight=self._persona_weight(context),
             )
@@ -3542,26 +3570,13 @@ class ChatService(
                 mind=head.mind,
                 materials=materials,
             )
-            # 动作头按消息 ID 指认回应对象；在本回合批次里找到那条消息，把
-            # 「回谁、回什么」作为情境输入交给表达选择。目标理论上一定在批次里
-            # （动作头已通过校验），找不到时退回旧口径而不阻断回复。
-            responded_message = None
-            if head.target_message_ids:
-                target_id = head.target_message_ids[0]
-                target_message = next(
-                    (message for message in batch if message.message_id == target_id),
-                    None,
-                )
-                if target_message is not None:
-                    responded_message = (
-                        self._registry.stream_display_name(
-                            target_message.context.person.id,
-                            context.stream.id,
-                        ),
-                        target_message.text,
-                    )
+            # 身份信号、表达选择、流式副作用及好感度都跟随实际目标。
+            replyer_prepared, responded_message = self._reply_target_context(prepared, head, batch)
+            sink.context = replyer_prepared.context
+            if responded_message is not None and len(prepared.batch_person_ids) > 1:
+                sink.source_text = responded_message[1]
             replyer_context = await self._enrich_prepared_context(
-                prepared,
+                replyer_prepared,
                 cancel_event,
                 render_params,
                 reply_length=head.length,
@@ -3590,7 +3605,18 @@ class ChatService(
             bind_render_params(render_params)
             return messages
 
+        # 非拆分模式的事件流早于最终目标，混合批次先暂存关系副作用，避免给错人。
+        pending_relationship: List[ParseEvent] = []
+
         async def on_events(events: Iterable[ParseEvent]) -> None:
+            if not self._split_replyer and len(prepared.batch_person_ids) > 1:
+                visible: List[ParseEvent] = []
+                for event in events:
+                    if isinstance(event, (MoodEvent, PromiseEvent)):
+                        pending_relationship.append(event)
+                    else:
+                        visible.append(event)
+                events = visible
             await self._consume_events(events, sink)
 
         def on_chunk(chunk: dict[str, Any]) -> None:
@@ -3734,6 +3760,14 @@ class ChatService(
                 })
             return _RoundResult('failed')
         assert outcome.decision is not None
+        if outcome.decision.target_message_ids:
+            # 合并式模型没有独立的回复生成回调，在动作校验通过后同样按实际目标结算。
+            target_id = outcome.decision.target_message_ids[0]
+            selected = next(message for message in batch if message.message_id == target_id)
+            sink.context = selected.context
+            if pending_relationship:
+                sink.source_text = selected.text
+                await self._consume_events(pending_relationship, sink)
         if outcome.decision.action == 'wait':
             self._hold_batch_for_wait(context, batch, turn, outcome)
             self._settle_effective_action(context, turn, outcome, senders)
@@ -4265,7 +4299,8 @@ class ChatService(
         if context.stream.kind == 'group':
             for message in batch:
                 self._emit_group_observation(
-                    message,
+                    message.context,
+                    message.message_id,
                     reason,
                     message.text,
                     message.external_message_id,

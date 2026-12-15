@@ -142,6 +142,20 @@ CREATE INDEX IF NOT EXISTS idx_messages_stream_created ON messages(stream_id, cr
 CREATE INDEX IF NOT EXISTS idx_messages_stream_external
   ON messages(stream_id, external_message_id);
 
+-- 只为上线后收到的 QQ 群消息保存当时的名称。历史行缺少快照时不能臆造旧名片。
+CREATE TABLE IF NOT EXISTS qq_message_sources (
+  message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  stream_id  INTEGER NOT NULL,
+  qq         TEXT NOT NULL,
+  nickname   TEXT NOT NULL,
+  group_card TEXT NOT NULL,
+  sent_at    INTEGER NOT NULL,
+  previous_nickname TEXT,
+  previous_group_card TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_qq_message_sources_sender
+  ON qq_message_sources(stream_id, qq, sent_at, message_id);
+
 -- ---------------------------------------------------------------- L2 情节记忆
 CREATE TABLE IF NOT EXISTS episodes (
   id         INTEGER PRIMARY KEY,

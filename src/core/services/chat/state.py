@@ -277,6 +277,8 @@ class _PreparedTurnContext:
     # 本批消息的发送者，按末次出现倒序；按场面取批时可能有几个人，画像与事实召回
     # 让他们排在在场者最前。
     batch_person_ids: tuple[int, ...] = ()
+    # 仅回复生成阶段绑定已校验的目标消息，不随主要发言者猜测。
+    reply_target_id: int | None = None
 
 
 @dataclass(frozen=True)

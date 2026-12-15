@@ -37,6 +37,7 @@ from src.core.memory.store import RecalledFact, StoredMessage
 from src.core.memory.tuning import apply_pool_percentile, tuned_value
 from src.core.observe import events as trace
 from src.core.observe.stages import EXPRESSION
+from src.core.platform_io.registry import QQ_SOURCE_RULES, qq_message_text
 from src.core.platform_io.types import ConversationContext
 from src.core.runtime.clock import now as current_time
 from src.core.schedule.plan import asks_about_activity
@@ -362,7 +363,7 @@ class ContextBuildMixin:
         return await self._impressions.current(
             context.stream.id,
             bot_name=self._bot_display_name,
-            speaker_name=self._registry.stream_display_name,
+            speaker_name=self._registry.prompt_sender,
             temperature=self._memory_temperature,
             max_tokens=self._memory_max_tokens,
             now=now,
@@ -543,6 +544,7 @@ class ContextBuildMixin:
             agent_history=agent_history,
             decision_history=decision_history,
             jargon=jargon,
+            batch_person_ids=batch_person_ids,
             shared_groups=self._shared_groups_for_prompt(context),
         )
 
@@ -585,9 +587,20 @@ class ContextBuildMixin:
             if facts is None
             else facts
         )
-        prompt_kwargs = self._prompt_config_kwargs(
-            prepared.context.relationship_signals_enabled,
+        context = prepared.context
+        qq_group = context.stream.kind == 'group' and context.stream.platform == 'qq'
+        # 多人同批时，决策前的主要发言人不一定是最终目标。此时不能笼统地说“对方”。
+        relationship = context.relationship_signals_enabled and (
+            not qq_group or prepared.reply_target_id is not None or len(prepared.batch_person_ids) == 1
         )
+        prompt_kwargs = self._prompt_config_kwargs(relationship)
+        source_rules = ''
+        if qq_group:
+            source_rules = '\n\n' + QQ_SOURCE_RULES
+            if prepared.reply_target_id is not None:
+                target = self._registry.prompt_sender(context.person.id, context.stream.id, prepared.reply_target_id)
+                source_rules += f'\n本次回复对象为消息 [{prepared.reply_target_id}] 的发送者 {target}。'
+
         feedback_cfg = self._cfg.memory_feedback
         fact_items = _facts_for_prompt(
             self.memory,
@@ -649,6 +662,7 @@ class ContextBuildMixin:
             # 各自保留 item 边界，历史也不做角色合并。协议由
             # _render_agent_messages 放在整个序列末尾，确保它始终是最近的约束。
             system, context_items = build_itemized_system_prompt(**shared_context)
+            system += source_rules
             if not decision_only:
                 system += '\n\n' + self._voice_protocol(prepared.context)
             # 决策层读带心理活动行的变体；写正文那一环只拿这一轮的想法（在回复协议里），
@@ -673,6 +687,7 @@ class ContextBuildMixin:
             emoji_enabled=emoji_enabled,
             **shared_context,
         )
+        system += source_rules
         if not decision_only:
             system += '\n\n' + self._voice_protocol(prepared.context)
         # Agent 路径读带 [编号] 前缀的历史变体，动作头的 targets 才有可指认的
@@ -846,10 +861,11 @@ class ContextBuildMixin:
             if context.stream.kind == 'group' and message.role == 'user':
                 if message.sender_person_id is None:
                     raise RuntimeError('群聊 user 历史缺少 sender_person_id')
-                name = self._registry.stream_display_name(
-                    message.sender_person_id,
-                    context.stream.id,
+                name = self._registry.prompt_sender(
+                    message.sender_person_id, context.stream.id, message.message_id,
                 )
+                if context.stream.platform == 'qq':
+                    content = qq_message_text(content)
                 content = f'{name}: {content}'
             if message.role == 'user' or (flatten and message.role == 'assistant'):
                 # 跨天才带日期：工作记忆可能横跨若干天，但同一天内逐行重复日期

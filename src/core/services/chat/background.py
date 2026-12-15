@@ -29,6 +29,7 @@ from src.core.agent.fact_extract import (
 from src.core.agent.profile import refresh_profiles
 from src.core.agent.summarize import summarize
 from src.core.logging.logger import get_logger
+from src.core.platform_io.registry import qq_label
 from src.core.memory.store import EpisodeInput, MemoryStore, StoredMessage, UNSUMMARIZED_KIND
 
 from .constants import _EXTRACTION_PARTICIPANT_LIMIT
@@ -114,7 +115,7 @@ class BackgroundTaskMixin:
             # 名单为空时不能 return：事实抽取没名单必须放弃（归属只认编号），
             # 摘要不同——没有名单仍可退回「对方」照常生成。这里若提前返回，
             # 待摘要数永远超过触发阈值，整条摘要队列会钉死在这一批上。
-            participants = self._resolve_participants(m['sender_person_id'] for m in batch)
+            participants = self._resolve_participants((m['sender_person_id'] for m in batch), stream_id)
             episode = await summarize(
                 self._summary_provider,
                 msgs,
@@ -233,7 +234,9 @@ class BackgroundTaskMixin:
         finally:
             self._refreshing_profiles = False
 
-    def _resolve_participants(self, sender_person_ids: Iterable[Optional[int]]) -> list[Participant]:
+    def _resolve_participants(
+        self, sender_person_ids: Iterable[Optional[int]], stream_id: int,
+    ) -> List[Participant]:
         """按发言人 ID 序列解析在场者名单，供摘要与两个记忆队列共用。
 
         三条队列消费同一批消息时都要把 ``sender_person_id`` 还原成有名字的人：
@@ -245,7 +248,8 @@ class BackgroundTaskMixin:
 
         :param sender_person_ids: 按批内出现顺序排列的发言人 ``persons.id``；
             ``None`` 表示该消息没有归属（如助手消息），跳过。
-        :return: 至多 :data:`_EXTRACTION_PARTICIPANT_LIMIT` 个在场者，按批内首次发言
+        :param stream_id: 发言所在会话，QQ 群聊按实际账号区分每位在场者。
+        :return: 在场者按批内首次发言
             顺序排列；解析不出平台身份的人会被跳过——抽取的归属仅依据编号，
             昵称不参与判定，摘要渲染查不到名字时退回「对方」。
         副作用：只读 identities，不写任何表。
@@ -255,20 +259,30 @@ class BackgroundTaskMixin:
         for person_id in sender_person_ids:
             if person_id is not None and person_id not in seen:
                 seen.append(person_id)
-        people: list[Participant] = []
-        for person_id in seen[:_EXTRACTION_PARTICIPANT_LIMIT]:
+        stream = self._registry.stream(stream_id)
+        people: List[Participant] = []
+        # 活跃群超过通用人数上限时也要为每条用户发言提供账号归属。
+        qq_group = stream.kind == 'group' and stream.platform == 'qq'
+        for person_id in (seen if qq_group else seen[:_EXTRACTION_PARTICIPANT_LIMIT]):
             identities = self._registry.list_identities(person_id)
             if not identities:
                 continue
             identity = identities[0]
+            name = identity.display_name
+            if qq_group:
+                accounts = [item for item in identities if item.platform == 'qq']
+                if len(accounts) != 1:
+                    raise ValueError(f'群聊人物 {person_id} 缺少唯一的 QQ 身份')
+                identity = accounts[0]
+                name = qq_label(identity.external_id, self._registry.person(person_id).kind, identity.display_name)
             people.append(Participant(
                 external_id=identity.external_id,
-                display_name=identity.display_name,
+                display_name=name,
                 person_id=person_id,
             ))
         return people
 
-    def _extraction_participants(self, batch: Sequence[StoredMessage]) -> list[Participant]:
+    def _extraction_participants(self, batch: Sequence[StoredMessage], stream_id: int) -> List[Participant]:
         """从待抽取的这批消息里解析出在场者名单。
 
         :meth:`_resolve_participants` 的转发壳：摘要批的消息形态是
@@ -278,11 +292,12 @@ class BackgroundTaskMixin:
         改名会使补丁落空、测试误跑真实解析。
 
         :param batch: 本次交给模型的消息批，按 ID 正序。
+        :param stream_id: 发言所在会话。
         :return: 见 :meth:`_resolve_participants`。
         副作用：见 :meth:`_resolve_participants`。
         """
 
-        return self._resolve_participants(m.sender_person_id for m in batch)
+        return self._resolve_participants((m.sender_person_id for m in batch), stream_id)
 
     def _skip_stuck_batch(
         self,
@@ -359,7 +374,7 @@ class BackgroundTaskMixin:
             if self.memory.message_count_after(stream_id, cursor) < self._fact_extract_trigger:
                 return
             batch = self.memory.messages_after(stream_id, cursor, self._fact_extract_batch)
-            participants = self._extraction_participants(batch)
+            participants = self._extraction_participants(batch, stream_id)
             if not participants:
                 return
             written = await run_extraction(
@@ -447,7 +462,7 @@ class BackgroundTaskMixin:
                 # 影响名字渲染（找不到时按「某人」），不阻断学习。
                 batch = list(collected.batch)
                 participants = self._extraction_participants(
-                    [*collected.lead, *collected.batch],
+                    [*collected.lead, *collected.batch], stream_id,
                 )
                 report = await run_learning(
                     self.memory,

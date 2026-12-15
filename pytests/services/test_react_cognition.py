@@ -243,7 +243,7 @@ async def test_empty_recall_states_nothing_found(db) -> None:
     assert result.hit_count == 0
     assert '没有想起' in result.text
 
-    inspect = InspectAction(store, lambda person_id, stream_id: '凌白')
+    inspect = InspectAction(store, lambda person_id, stream_id, message_id: '凌白')
     empty = await inspect.execute(CognitiveRequest(
         action='inspect',
         query='完全不存在的东西',

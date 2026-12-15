@@ -16,6 +16,7 @@ from typing import List, Tuple
 
 import asyncio
 import inspect
+import re
 
 from src.core.agent.parser import (
     MoodEvent,
@@ -140,6 +141,14 @@ class OutboundDispatchMixin:
         pending = sink.pending_say
         sink.pending_say = []
         text = ''.join(item.value for item in pending if isinstance(item, TextEvent)).strip()
+        # 来源标签仅供模型判断身份。完整气泡组装后再检查，防止标签跨流式分片泄露。
+        if sink.context.stream.platform == 'qq' and sink.context.stream.kind == 'group':
+            if re.search(r'\[QQ=[^\]]+ 身份=(?:主人|群成员)\]', text) or any(
+                self._registry.find_person_by_identity('qq', number) is not None
+                for number in re.findall(r'(?<!\d)[0-9]{5,12}(?!\d)', text)
+            ):
+                logger.warning('群聊回复包含内部身份标签或已知 QQ 号，已拦截该气泡', turnId=sink.turn)
+                return []
         if not text or self._is_repeated_say(sink.context, sink.turn, text):
             return []
         head = next(item for item in pending if isinstance(item, SayEvent))
