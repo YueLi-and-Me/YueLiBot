@@ -310,6 +310,10 @@ class RegexRuleConfig(BaseModel):
     pattern: str
     reaction: str
     streams: List[str] = Field(default_factory=list)
+    # 旧规则保持原先的自由决策。只有显式配置的规则才改变目标优先级。
+    mode: Literal['normal', 'priority', 'force'] = 'normal'
+    probability: float = Field(default=1.0, ge=0.0, le=1.0)
+    cooldown_hours: float = Field(default=6.0, ge=0.0, allow_inf_nan=False)
 
 
 class PersonalityConfig(BaseModel):
@@ -575,7 +579,7 @@ class GenerationTaskConfig(BaseModel):
 
 
 class ProactiveGenerationTaskConfig(GenerationTaskConfig):
-    """主动系统的采样参数和总开关。关闭时 Electron 不安装全局键鼠钩子。"""
+    """主动搭话的采样参数和总开关；关闭时不生成桌面主动发言，Electron 也不装键鼠钩子（钩子要重启后端才跟着变）。"""
 
     enabled: bool = True
 

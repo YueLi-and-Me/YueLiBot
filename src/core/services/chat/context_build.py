@@ -29,7 +29,7 @@ from src.core.agent.history import (
 from src.core.agent.jargon import lookup_jargon
 from src.core.agent.profile import profiles_for_injection
 from src.core.agent.prompt import build_itemized_system_prompt, build_system_prompt
-from src.core.agent.regex_rule import match_regex_rules
+from src.core.agent.regex_rule import RuleMatch, match_regex_rules
 from src.core.llm_models.openai import LlmError
 from src.core.llm_models.snapshot import dump as dump_llm_request
 from src.core.logging.logger import get_logger
@@ -165,10 +165,12 @@ class ContextBuildMixin:
         context: ConversationContext,
         responded: tuple[str, str] | None,
         now: int,
+        selected: RuleMatch | None = None,
     ) -> str | None:
         """用她要回的那句话匹配正则规则，挑出这次要注入的接法。
 
-        只服务写正文的那次渲染：决策层看不到规则，要不要开口照旧由决策层判断。
+        决策层只看到优先提示，具体接法只在这里写入正文提示词。
+        :param selected: 决策前为这条消息抽取的结果。即使未抽中也复用，避免二次抽取。
         规则每回合从当前配置读，热重载后立即生效。
 
         :param context: 当前会话上下文；规则的生效会话按 ``stream.external_id`` 比对，
@@ -183,7 +185,7 @@ class ContextBuildMixin:
         if responded is None:
             return None
         stream = context.stream
-        result = match_regex_rules(
+        result = selected if selected is not None else match_regex_rules(
             self._cfg.personality.regex_rules,
             responded[1],
             stream_external_id=stream.external_id,
@@ -716,6 +718,7 @@ class ContextBuildMixin:
         protocol_text: str | None = None,
         *,
         responded_message: tuple[str, str] | None = None,
+        selected_rule: RuleMatch | None = None,
         reference: str | None = None,
     ) -> list[dict]:
         """确认回复后，在既有上下文上附加向量与表达模型增强。
@@ -767,7 +770,7 @@ class ContextBuildMixin:
         # 正则规则拼在表达方式那块后面，进同一个 expression_habits 参数。
         expression_habits = render_expression_habits(
             samples,
-            reaction=self._pick_regex_reaction(prepared.context, responded_message, used_at),
+            reaction=self._pick_regex_reaction(prepared.context, responded_message, used_at, selected_rule),
         )
         return self._render_prepared_context(
             prepared,

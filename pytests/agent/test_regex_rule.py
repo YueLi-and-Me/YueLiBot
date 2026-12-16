@@ -236,3 +236,21 @@ def test_attention_match_uses_the_same_stream_scope_and_cleaned_text() -> None:
     assert not has_matching_regex_rule(
         [RegexRuleConfig(pattern='晚安', reaction='接一句')], '嗯' * 500 + '晚安', '10001',
     )
+
+
+def test_rule_probability_cooldown_and_priority_are_independent() -> None:
+    """旧规则维持普通模式，零概率不进候选，零冷却可以连续命中。"""
+    base = RegexRuleConfig(pattern='^猫', reaction='普通')
+    off = RegexRuleConfig(pattern='猫', reaction='停用', probability=0, mode='force')
+    priority = RegexRuleConfig(pattern='猫$', reaction='优先', mode='priority', cooldown_hours=0)
+    forced = RegexRuleConfig(pattern='^猫$', reaction='强制', mode='force', cooldown_hours=1)
+    assert not has_matching_regex_rule([off], '猫', _STREAM_EXTERNAL_ID)
+    assert _match([base], '猫').mode == 'normal'
+    cooldowns = {(rule.pattern, _STREAM_ID): _NOW_MS for rule in [priority, forced]}
+    result = _match([base, priority, forced, off], '猫', cooldowns=cooldowns)
+    assert (result.mode, result.reaction) == ('priority', '优先')
+    cooldowns[(forced.pattern, _STREAM_ID)] -= 3_600_000
+    assert _match([base, priority, forced], '猫', cooldowns=cooldowns).mode == 'force'
+    half = RegexRuleConfig(pattern='猫', reaction='偶尔', probability=0.5)
+    assert _match([half], '猫', seed=1).reaction == '偶尔'
+    assert _match([half], '猫', seed=2).reaction is None

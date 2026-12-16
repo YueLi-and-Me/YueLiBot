@@ -7,7 +7,7 @@
 由 ``ChatService`` 继承，依赖它的配置与提示词属性。
 """
 
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 from src.core.agent.action_protocol import DecisionFrame, GateInputFacts
 from src.core.agent.history import strip_say_tags
@@ -127,6 +127,7 @@ class AgentProtocolMixin:
         frame: DecisionFrame,
         batch: list[_BufferedMessage],
         context: ConversationContext,
+        priority_ids: Tuple[int, ...] = (),
     ) -> str:
         """渲染本回合的动作头协议文本。
 
@@ -141,6 +142,7 @@ class AgentProtocolMixin:
         :param batch: 与 ``frame.selectable_message_ids`` 同源的批次消息；
             自主回合没有待接消息，传空列表。
         :param context: 当前会话上下文；自主回合没有批次可反查，必须显式给出。
+        :param priority_ids: 本轮优先回应的消息编号，不影响身份、引用和可用动作。
         :return: 已注入运行时动作集与目标锚点清单的协议文本。
         """
         # 按场面取批时一批可能有几个人，按出现顺序列出；按人物去重而不是按显示名，
@@ -154,6 +156,12 @@ class AgentProtocolMixin:
             else ()
         )
         notes = self._selectable_message_notes(batch, context)
+        for message_id in priority_ids:
+            # 只标注目标，不把正则、捕获内容或接话模板交给决策模型。
+            notes[message_id] = notes.get(message_id, '') + (
+                '（优先考虑用文字回复这条，即使没有点名也可以接话。'
+                '先照顾明确问你的问题，明显在和别人交谈或不合适时仍可不接）'
+            )
         if self._tool_calling:
             # 工具调用模式下动作空间由函数签名承载，提示词只留目标锚点与选择
             # 口径；两套输出协议同时出现会让模型在写 XML 与调工具之间摇摆。

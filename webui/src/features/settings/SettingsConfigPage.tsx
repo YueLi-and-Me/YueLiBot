@@ -75,7 +75,7 @@ function defaultValueForField(field: SettingsFieldSchema): unknown {
   switch (field.type) {
     case 'boolean': return false
     case 'integer': return 0
-    case 'number': return 0
+    case 'number': return field.default ?? 0
     case 'enum': return field.options?.[0]?.value ?? ''
     case 'multi_enum': return []
     case 'string_list': return []

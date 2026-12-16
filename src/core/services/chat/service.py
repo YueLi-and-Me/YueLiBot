@@ -83,6 +83,7 @@ from src.core.agent.expression import render_expression_habits
 from src.core.agent.impression import ConversationImpressions
 from src.core.agent.jargon import InjectedTerms, lookup_jargon
 from src.core.agent.profile import refresh_profiles
+from src.core.agent.regex_rule import RuleMatch, match_regex_rules
 from src.core.agent.expression_select import ExpressionSelector
 from src.core.agent.history import (
     close_dangling_say,
@@ -3466,6 +3467,36 @@ class ChatService(
         asyncio.create_task(self._maybe_refresh_profiles())
         self._schedule_scene_observation(context)
 
+    def _plan_regex_targets(
+        self,
+        batch: List[_BufferedMessage],
+        gate: _BatchGate,
+    ) -> Dict[int, RuleMatch]:
+        """为分步回复预选接话规则，按消息编号隔离同名群友的匹配结果。
+
+        仅在通过睡眠、频率等门控的真实群聊回合调用。返回值包括未通过概率
+        判定的结果，正文阶段不能重抽。此处不写冷却，也不产生已使用事件。
+        """
+        rules = self._cfg.personality.regex_rules
+        if not self._split_replyer or not gate.regex_rule_matched or gate.result.disposition != 'deliberate':
+            return {}
+        if not any(rule.mode != 'normal' for rule in rules):
+            return {}
+
+        now = current_time()
+        stream = batch[0].context.stream
+        responded = self._responded_message_ids(stream.id)
+        matches: Dict[int, RuleMatch] = {}
+        for message in batch:
+            if message.poked_me or message.message_id in responded:
+                continue
+            result = match_regex_rules(
+                rules, message.text, stream_external_id=stream.external_id, stream_id=stream.id,
+                now=now, cooldowns=self._regex_rule_cooldowns, rng=self._regex_rule_rng,
+            )
+            matches[message.message_id] = result
+        return matches
+
     async def _run_conversation_round(
         self,
         context: ConversationContext,
@@ -3501,8 +3532,20 @@ class ChatService(
             cognitive_rounds=self._cognitive_rounds,
             allow_wait=allow_wait,
         )
+        matches = self._plan_regex_targets(batch, batch_gate)
+        priority_ids = tuple(mid for mid, match in matches.items() if match.mode == 'priority')
+        forced = [msg for msg in batch if msg.message_id in matches and matches[msg.message_id].mode == 'force']
+        protocol_batch = batch
+        if forced:
+            # 只有显式强制才收窄动作和目标。保留整批水位与历史，回复阶段仍按原消息绑定身份。
+            protocol_batch = forced
+            priority_ids = ()
+            frame = replace(
+                frame, disposition='force', available_actions=frozenset({'reply'}),
+                selectable_message_ids=tuple(msg.message_id for msg in forced),
+            )
         gate_inputs = self._agent_gate_inputs(frame, batch_gate)
-        protocol_text = self._render_agent_protocol(frame, batch, context)
+        protocol_text = self._render_agent_protocol(frame, protocol_batch, context, priority_ids)
         if self._split_replyer:
             # 拆分后决策这一次不做表达增强：向量排序与表达样本挑选都只影响
             # 「话怎么说」，而这一次调用不写正文。挪到回复生成那一侧还顺带
@@ -3582,6 +3625,7 @@ class ChatService(
                 reply_length=head.length,
                 protocol_text=replyer_protocol,
                 responded_message=responded_message,
+                selected_rule=matches.get(head.target_message_ids[0]) if head.target_message_ids else None,
                 reference=head.reference,
             )
             messages = self._render_agent_messages(

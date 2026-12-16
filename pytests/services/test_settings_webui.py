@@ -271,6 +271,8 @@ def test_regex_rules_round_trip_through_save(config_copy: Path) -> None:
         {'pattern': r'(?P<who>\S+)来了', 'reaction': '{who}来了就打个招呼', 'streams': ['10001']},
         {'pattern': '晚安', 'reaction': '回一句〈晚安的变体〉', 'streams': []},
     ]
+    personality['regex_rules'][0].update(mode='priority', probability=0.75, cooldown_hours=2.0)
+    personality['regex_rules'][1].update(mode='normal', probability=1.0, cooldown_hours=6.0)
     assert settings_webui.save(config_copy, snap['values'])['ok'] is True
     document = _disk_bot_document(config_copy)
     assert document['personality']['regex_rules'] == personality['regex_rules']

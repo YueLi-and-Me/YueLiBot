@@ -1655,3 +1655,83 @@ async def test_qq_first_snapshot_after_upgrade_and_atomic_write(db) -> None:
     assert 'QQ昵称变更：原昵称→新昵称' in lines[1]['content']
     assert '群名片变更：原名片→新名片' in lines[1]['content']
     assert db.execute('SELECT count(*) FROM qq_message_sources').fetchone()[0] == 1
+
+
+@pytest.mark.parametrize('mode', ['normal', 'priority', 'force'])
+async def test_regex_reply_policy_keeps_target_and_hides_reaction(db, mode: str) -> None:
+    """群里同名用户接连发言，优先级只能标在命中的那一条，正文才看见接法。"""
+    config = Config()
+    config.conversation_agent.mode = 'enabled'
+    config.conversation_agent.scene_batching = True
+    config.conversation_agent.split_replyer = True
+    config.conversation_agent.tool_calling = True
+    config.personality.regex_rules = [
+        RegexRuleConfig(pattern='^猫是这样的$', reaction='接猫的玩笑', mode=mode),
+    ]
+    planner = _ToolCallProvider(
+        'reply',
+        '{"mind":"回应猫的话题","target":1,"reasons":["natural_reaction"],"length":"brief","reference":"猫"}',
+    )
+    replyer = _TwoStageProvider(['<say emotion="normal">果然是猫</say>'])
+    chat = ChatService(
+        db, planner, None, None, _noop, cfg=config, broker=_FakeBroker(),
+        planner_provider=planner, replyer_provider=replyer,
+    )
+    first = chat._registry.resolve_inbound('qq', 'group', '12345', '20001', '甲', '同名', 100)
+    last = chat._registry.resolve_inbound('qq', 'group', '12345', '20002', '乙', '同名', 101)
+    await chat.send(InboundMessage(text='猫是这样的', context=first))
+    await chat.send(InboundMessage(text='我在看书', context=last))
+    await chat._tick()
+    await chat._inflight[first.stream.id].task
+
+    protocol = planner.messages[0][-1]['content']
+    assert '接猫的玩笑' not in str(planner.messages)
+    assert ('我在看书' in protocol) == (mode != 'force')
+    marked = [line for line in protocol.splitlines() if '优先考虑用文字回复' in line]
+    assert len(marked) == int(mode == 'priority')
+    if marked:
+        assert '猫是这样的' in marked[0]
+    if mode == 'force':
+        assert {t['function']['name'] for t in planner.tools[0]} == {'reply'}
+    system = replyer.messages[0][0]['content']
+    assert '接猫的玩笑' in system
+    assert '本次回复对象为消息 [1] 的发送者 [QQ=20001' in system
+    assert ('^猫是这样的$', first.stream.id) in chat._regex_rule_cooldowns
+
+
+@pytest.mark.parametrize('must_reply', [False, True])
+async def test_prioritized_rule_does_not_take_over_other_targets(db, must_reply: bool) -> None:
+    """优先可沉默，必回批次不得被别人的强制规则接管。两者都不消耗冷却。"""
+    config = Config()
+    config.conversation_agent.mode = 'enabled'
+    config.conversation_agent.scene_batching = True
+    config.conversation_agent.split_replyer = True
+    config.conversation_agent.tool_calling = True
+    config.group_chat.at_mention_must_reply = True
+    config.personality.regex_rules = [
+        RegexRuleConfig(pattern='^猫是这样的$', reaction='接猫的玩笑', mode='force' if must_reply else 'priority'),
+    ]
+    planner = _ToolCallProvider(
+        'reply' if must_reply else 'silent',
+        '{"mind":"回答问题","target":2,"reasons":["direct_question"],"length":"brief","reference":"在吗"}'
+        if must_reply else '{"mind":"他们在聊天","reasons":["others_conversation"]}',
+    )
+    replyer = _TwoStageProvider(['<say emotion="normal">在呢</say>'])
+    chat = ChatService(
+        db, planner, None, None, _noop, cfg=config, broker=_FakeBroker(),
+        planner_provider=planner, replyer_provider=replyer,
+    )
+    first = chat._registry.resolve_inbound('qq', 'group', '12345', '20001', '甲', '小甲', 100)
+    last = chat._registry.resolve_inbound('qq', 'group', '12345', '20002', '乙', '小乙', 101)
+    await chat.send(InboundMessage(text='猫是这样的', context=first))
+    if must_reply:
+        await chat.send(InboundMessage(text='在吗', context=last, mentioned_me=True))
+    await chat._tick()
+    await chat._inflight[first.stream.id].task
+
+    assert ('优先考虑用文字回复' in planner.messages[0][-1]['content']) == (not must_reply)
+    assert '接猫的玩笑' not in str(replyer.messages)
+    assert len(replyer.messages) == int(must_reply)
+    assert chat._regex_rule_cooldowns == {}
+    if must_reply:
+        assert '本次回复对象为消息 [2] 的发送者 [QQ=20002' in replyer.messages[0][0]['content']

@@ -380,6 +380,10 @@ export interface RegexRuleConfig {
   reaction: string
   /** 生效会话的外部 ID；空数组表示所有会话 */
   streams: string[]
+  /** 未指定时为普通回应，概率为 1，冷却 6 小时。 */
+  mode: 'normal' | 'priority' | 'force'
+  probability: number
+  cooldown_hours: number
 }
 
 /** models.toml 里的一个具体模型，只引用厂商名，不重复地址和密钥。 */

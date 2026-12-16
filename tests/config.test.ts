@@ -184,8 +184,8 @@ describe('拆分配置', () => {
     const config = baseConfig()
     config.personality.tone_variants = ['这次只用一两个字回。']
     config.personality.regex_rules = [
-      { pattern: '^(?P<n>\\S{1,20})是这样的$', reaction: '{n}是这样的，〈某类人〉只要〈…〉', streams: [] },
-      { pattern: '晚安', reaction: '回一句"晚安"', streams: ['10001', '20002'] },
+      { pattern: '^(?P<n>\\S{1,20})是这样的$', reaction: '{n}是这样的，〈某类人〉只要〈…〉', streams: [], mode: 'priority', probability: 0.65, cooldown_hours: 2 },
+      { pattern: '晚安', reaction: '回一句"晚安"', streams: ['10001', '20002'], mode: 'force', probability: 1, cooldown_hours: 0 },
     ]
 
     writeConfigDirectory(directory, config)

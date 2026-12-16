@@ -23,6 +23,7 @@ export interface SettingsFieldSchema {
   fields?: SettingsFieldSchema[]
   required?: boolean
   nullable?: boolean
+  default?: number
   min?: number
   max?: number
   step?: number

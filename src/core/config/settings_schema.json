@@ -4,38 +4,38 @@
     {
       "file": "bot.toml",
       "label": "Bot 与人格",
-      "description": "Bot 身份、群聊回复策略、日程、人格与对话记忆参数；文件由 WebUI 保存时整体重写。",
+      "description": "设置身份、说话习惯、群聊、记忆和发送节奏。WebUI 保存时会重写整个文件。",
       "sections": [
         {
           "kind": "object",
           "key": "bot",
           "label": "身份与关系",
-          "description": "Bot 的显示名、别名和对用户的称呼。",
+          "description": "设置名字、别名和称呼。QQ 主人身份由适配器的 owner.qq 绑定。",
           "fields": [
             {
               "key": "name",
               "type": "string",
               "label": "Bot 名字",
               "required": true,
-              "help": "Bot 的显示名，也会作为系统提示词中的身份名；不能为空，也不能与别名重复。"
+              "help": "显示名也用于提示词。名字不能为空，不能与别名重复。"
             },
             {
               "key": "aliases",
               "type": "string_list",
               "label": "群聊别名",
-              "help": "群聊里也会回应的其它称呼，每行一个；不能为空、重复或等于 Bot 名字。"
+              "help": "群聊里可以用来叫她的其他名字。列表可留空，填写时各项不能为空、重复或与名字相同。"
             },
             {
               "key": "user_nickname",
               "type": "string",
               "label": "对你的称呼",
-              "help": "Bot 对用户的称呼偏好；留空表示不主动使用特定称呼。"
+              "help": "希望她怎么称呼你。留空时不指定称呼。"
             },
             {
               "key": "relationship",
               "type": "string",
               "label": "和你的关系",
-              "help": "Bot 和用户的关系，例如“哥哥”“姐姐”“朋友”；留空则不预设关系。"
+              "help": "你和她的关系，例如朋友或兄妹。留空时不预设关系。"
             }
           ]
         },
@@ -43,13 +43,13 @@
           "kind": "object",
           "key": "group_chat",
           "label": "群聊策略",
-          "description": "群聊中 @、名字触发和回复频率的控制参数。",
+          "description": "控制群消息的触发方式、回复频率和可用动作。",
           "fields": [
             {
               "key": "at_mention_must_reply",
               "type": "boolean",
               "label": "@ 提及必回",
-              "help": "开启时协议 @ 提及不受睡眠与群聊回复窗口限制。"
+              "help": "开启后，群里直接 @ 她可以绕过睡眠和回复次数限制。仅在正文里写名字不算 @。"
             },
             {
               "key": "name_mention_probability",
@@ -58,7 +58,7 @@
               "min": 0,
               "max": 1,
               "step": 0.05,
-              "help": "名字、别名或非必回 @ 命中后的回复概率，范围 0~1。"
+              "help": "叫到名字、别名或关闭必回后的 @ 触发回复的概率，取值 0 到 1。"
             },
             {
               "key": "presence_decay_strength",
@@ -67,7 +67,7 @@
               "min": 0,
               "max": 20,
               "step": 0.25,
-              "help": "数值越大，Bot 在群里说得越多时越倾向于让别人先说；范围 0~20。"
+              "help": "取值 0 到 20。数值越大，她近期在群里发言越多，继续接话的概率就降得越快。"
             },
             {
               "key": "persona_weight",
@@ -96,19 +96,19 @@
               "key": "reactions_enabled",
               "type": "boolean",
               "label": "允许贴表情回应",
-              "help": "开启后她可以在别人的消息上点一个 QQ 表情，不发新消息。关闭后 react 不进入动作集。"
+              "help": "允许用 QQ 表情回应某条消息，不另发文字。关闭后无法选择 react 动作。"
             },
             {
               "key": "pokes_enabled",
               "type": "boolean",
               "label": "允许戳一戳",
-              "help": "开启后她可以戳一戳群里某个人；戳一戳会给对方推送提醒，扰动比表情回应大。"
+              "help": "允许戳一戳群成员。对方会收到提醒。"
             },
             {
               "key": "self_started_topics",
               "type": "boolean",
               "label": "允许主动起话头",
-              "help": "开启后她可以在没有可回应消息时主动发起话题；受同一条回复频率闸门约束，不会额外增加开口次数。"
+              "help": "没有合适的消息可回时，允许主动聊起新话题。主动发言同样计入回复次数。"
             },
             {
               "key": "scene_refresh_messages",
@@ -152,31 +152,31 @@
           "kind": "object",
           "key": "personality",
           "label": "人设与说话方式",
-          "description": "Bot 的稳定人设、生日、回复风格、接话方式、表达习惯候选和正则规则。",
+          "description": "人设写她是谁，说话方式写她怎么说，接话方式写她什么时候开口。",
           "fields": [
             {
               "key": "birthday",
               "type": "date",
               "label": "生日",
-              "help": "格式 YYYY-MM-DD；留空时不派生年龄与生日提示，也不能晚于今天。"
+              "help": "按 YYYY-MM-DD 填写，不能晚于今天。系统根据生日计算年龄，留空则不提示生日和年龄。"
             },
             {
               "key": "personality",
               "type": "textarea",
               "label": "人设",
-              "help": "稳定身份、经历、外表与性格；只从这份配置进入提示词。"
+              "help": "填写身份、性格、兴趣和经历。已填写生日时，无需在这里写死年龄。"
             },
             {
               "key": "reply_style",
               "type": "textarea",
               "label": "说话方式",
-              "help": "句长、语气、排版和收尾习惯。"
+              "help": "平时说话的习惯，例如和熟人聊天时的语气、解释问题时保留哪些细节。"
             },
             {
               "key": "engage_style",
               "type": "textarea",
               "label": "接话方式",
-              "help": "什么时候开口、回应谁、哪些情况不接话；只在决定要不要回复时使用，不影响话怎么说。"
+              "help": "决定是否开口、回应谁时使用。可以写哪些话题愿意加入、何时让别人继续聊。"
             },
             {
               "key": "tone_probability",
@@ -185,19 +185,19 @@
               "min": 0,
               "max": 1,
               "step": 0.05,
-              "help": "每次开口前抽取临时语调的概率；0 表示始终不抽取，未命中时使用常规说话方式。"
+              "help": "每次生成回复时抽取临时语调的概率，取值 0 到 1。设为 0 可关闭。抽中后会把提示交给模型。"
             },
             {
               "key": "tone_variants",
               "type": "string_list",
               "label": "临时说话方式候选",
-              "help": "候选的临时语调，每行一条，每次开口独立抽取至多一条；同次回复的多个气泡共用。"
+              "help": "抽中时从本列表随机选一条，本次回复的所有气泡共用。升级不会向已有列表追加模板里的新语调。"
             },
             {
               "key": "regex_rules",
               "type": "table_list",
               "label": "正则规则",
-              "help": "群聊中有人发言命中规则，就交给她判断是否回复，不要求 @、点名或引用她；仍遵守睡眠与回复频率上限。匹配单条消息去掉占位后的前 500 字；她决定回应那条消息时，再按冷却抽选一种反应提示写入正文提示词，一次最多一条，同一会话 6 小时后完全恢复。",
+              "help": "群消息去掉占位内容后逐条匹配前 500 个字符。所有模式都遵守睡眠和发言频率限制。每次回复最多用一条接话提示。",
               "fields": [
                 {
                   "key": "pattern",
@@ -218,6 +218,43 @@
                   "type": "string_list",
                   "label": "生效会话 ID",
                   "help": "每行一个会话 ID，与「指定会话 ID」同一写法；留空表示所有会话都生效。"
+                },
+                {
+                  "key": "mode",
+                  "type": "enum",
+                  "label": "回应方式",
+                  "options": [
+                    {
+                      "value": "normal",
+                      "label": "普通"
+                    },
+                    {
+                      "value": "priority",
+                      "label": "优先回应"
+                    },
+                    {
+                      "value": "force",
+                      "label": "强制回应"
+                    }
+                  ],
+                  "help": "普通只提供接话提示。优先回应会建议先回这条，仍可沉默。强制回应只允许回复命中消息。后两种需要分开调用决策和回复模型，不抢占必回的 @。"
+                },
+                {
+                  "key": "probability",
+                  "type": "number",
+                  "label": "触发概率",
+                  "min": 0,
+                  "max": 1,
+                  "default": 1,
+                  "help": "取值 0 到 1。设为 0 停用这条规则。实际概率还会随冷却进度变化。"
+                },
+                {
+                  "key": "cooldown_hours",
+                  "type": "number",
+                  "label": "冷却时间（小时）",
+                  "min": 0,
+                  "default": 6,
+                  "help": "接话提示实际使用后，在同一会话中从零逐渐恢复到设定概率。设为 0 不冷却。"
                 }
               ]
             }
@@ -227,7 +264,7 @@
           "kind": "object",
           "key": "conversation",
           "label": "对话与记忆",
-          "description": "工作记忆窗口、摘要节奏和记忆召回数量。",
+          "description": "控制近期消息、对话摘要和长期记忆的数量。",
           "fields": [
             {
               "key": "working_memory_messages",
@@ -251,7 +288,7 @@
               "label": "单次摘要消息数",
               "min": 4,
               "max": 200,
-              "help": "每次摘要消化的最老消息条数；必须小于触发数量。"
+              "help": "从最早的未摘要消息开始，每次取多少条生成摘要。必须小于摘要触发条数。"
             },
             {
               "key": "fact_extract_trigger_messages",
@@ -259,7 +296,7 @@
               "label": "事实抽取触发消息数",
               "min": 8,
               "max": 500,
-              "help": "累计多少条消息后回看一次并抽取长期事实；比摘要更密，因为事实的时效性更强。"
+              "help": "未处理的消息累计到这个数量时，抽取一次长期事实。"
             },
             {
               "key": "fact_extract_batch_messages",
@@ -267,7 +304,7 @@
               "label": "单次抽取消息数",
               "min": 4,
               "max": 200,
-              "help": "每次抽取回看的最旧消息条数，必须小于触发消息数。"
+              "help": "每次从最早的待处理消息中取多少条抽取事实。必须小于事实抽取触发条数。"
             },
             {
               "key": "session_gap_minutes",
@@ -275,7 +312,7 @@
               "label": "会话间隔（分钟）",
               "min": 1,
               "max": 1440,
-              "help": "超过此空闲时长视为新会话，用于判断重逢间隔；临时语调按每次开口独立抽取。"
+              "help": "两次交谈间隔超过多少分钟算新会话，用来判断距离上次交谈有多久。"
             },
             {
               "key": "fact_recall_limit",
@@ -321,7 +358,7 @@
           "kind": "object",
           "key": "conversation_agent",
           "label": "Conversation 行动核心",
-          "description": "多智能体行动核心的灰度开关、触发口径与测试流清单。",
+          "description": "设置哪些会话使用行动决策，以及何时开始回复。",
           "fields": [
             {
               "key": "mode",
@@ -345,7 +382,7 @@
                   "label": "全部启用"
                 }
               ],
-              "help": "off 保留旧管线；shadow 只记录决策；selected_streams 只对清单内会话生效；enabled 对全部真实候选生效。"
+              "help": "off 沿用原有回复流程，shadow 只记录新决策，selected_streams 仅对指定会话启用，enabled 对所有候选会话启用。"
             },
             {
               "key": "selected_streams",
@@ -357,13 +394,13 @@
               "key": "split_replyer",
               "type": "boolean",
               "label": "决策与表达分开调用",
-              "help": "打开后发言要跑两次模型：先定动作，再写正文，首字延迟明显上升。想压延迟就在模型配置里给「行动决策」单独指一个快模型。沉默、等待、贴表情、戳一戳不受影响。"
+              "help": "开启后先决定动作，发言时再调用模型写正文。若首字等待过长，可为行动决策单独配置更快的模型。沉默、等待、贴表情和戳一戳无需生成正文。"
             },
             {
               "key": "tool_calling",
               "type": "boolean",
               "label": "使用工具调用选择动作",
-              "help": "默认开启，且依赖决策与表达分开调用。行动决策模型必须支持工具调用；开启时同时使用扁平 item 上下文，关闭后改用旧 XML 动作协议。"
+              "help": "需要开启 split_replyer，且决策模型支持工具调用。开启后按条目传入上下文，关闭后使用 XML 动作协议。"
             },
             {
               "key": "trigger_mode",
@@ -416,7 +453,7 @@
               "min": 0,
               "max": 10,
               "step": 0.5,
-              "help": "对方发完最后一条后安静这么久才开始回复，连发的几条（比如先 @ 她说「看这个」再发视频）会合在一起回。开启「群聊按场面回复」时，按群里任何人的最后一条计时。每次回复最多因此推迟这么久；桌面端不等。0 表示消息一到就回。"
+              "help": "开始回复前等待后续消息的秒数，设为 0 不等待。按人取最后一条消息，开启 scene_batching 后按全群最后一条计时。每轮最多延后所设时长，桌面端不等待。"
             },
             {
               "key": "max_reply_restarts",
@@ -424,13 +461,13 @@
               "label": "回复作废重来上限",
               "min": 0,
               "max": 5,
-              "help": "她正在写回复时，同一个人又补了文字、图片、视频或聊天记录，这句不发、合起来重新回，最多重来几次。开启「群聊按场面回复」时，群里任何人补充都算，并且会立即停下。只补表情包、戳一戳不算。上限防止对方连发时她一直不回；0 表示从不作废。"
+              "help": "生成期间收到补充文字、图片、视频或聊天记录，允许合并后重新生成的次数。关闭 scene_batching 时只看同一发送者，开启时看全群。表情包和戳一戳不计入，0 表示不重来。"
             },
             {
               "key": "scene_batching",
               "type": "boolean",
               "label": "群聊按场面回复",
-              "help": "群里几个人接连说话时一起看、一起回；她回复途中有人补充了新内容，会停下来合在一起重新回（受「回复作废重来上限」约束）。只在对话 Agent 开启时生效。关闭后回到按人逐个回复。"
+              "help": "启用行动决策时，将多名群友接连发来的消息一起处理。关闭后按发送者分别处理。"
             }
           ]
         },
@@ -438,7 +475,7 @@
           "kind": "object",
           "key": "typing",
           "label": "打字节奏",
-          "description": "一段话切成几条气泡、每条之间隔多久。",
+          "description": "控制消息如何分成气泡，以及每条发送前等多久。",
           "fields": [
             {
               "key": "bubble_target_chars",
@@ -450,7 +487,7 @@
               "key": "max_bubbles_per_say",
               "type": "number",
               "label": "一条台词最多气泡数",
-              "help": "话越长每条也越长，条数不随长度无限增长；至少为 1。"
+              "help": "每段 <say> 最多拆成几个气泡，至少为 1。达到上限时会合并片段。"
             },
             {
               "key": "delay_enabled",
@@ -462,31 +499,31 @@
               "key": "chinese_char_seconds",
               "type": "number",
               "label": "中文打字速度（秒/字）",
-              "help": "中文按整字输入计价。"
+              "help": "每个汉字增加的等待秒数。"
             },
             {
               "key": "latin_char_seconds",
               "type": "number",
               "label": "拉丁字符速度（秒/字）",
-              "help": "字母与数字连打明显快于中文。"
+              "help": "每个非汉字字符增加的等待秒数，包括字母、数字和标点。"
             },
             {
               "key": "send_gap_seconds",
               "type": "number",
               "label": "发送间隙（秒）",
-              "help": "打完到按下回车之间的固定停顿。"
+              "help": "每条文字消息在按字符计算的时间之外，额外等待的秒数。"
             },
             {
               "key": "max_delay_seconds",
               "type": "number",
               "label": "单条等待上限（秒）",
-              "help": "长内容按字数线性算会让对方干等，超过上限即截断。"
+              "help": "每条文字消息最多等待几秒。超过上限只缩短等待时间，保留完整正文。"
             },
             {
               "key": "emoji_pick_seconds",
               "type": "number",
               "label": "挑表情包耗时（秒）",
-              "help": "表情包不逐字打，不走字数公式。"
+              "help": "发送表情包前固定等待的秒数，与文字长度无关。"
             }
           ]
         },
@@ -494,19 +531,19 @@
           "kind": "object",
           "key": "typing.follow_up",
           "label": "静默主动追问",
-          "description": "Bot 正常回复后对方一直没回，达到阈值时先做独立情景分析，再让行动核心结合历史选择 reply 或 silent；只在 Conversation Agent 已启用或被 selected_streams 选中的私聊生效。",
+          "description": "私聊回复后对方一直没回时，先分析对话，再决定是否追问。仅对已启用行动决策的私聊生效。",
           "fields": [
             {
               "key": "enabled",
               "type": "boolean",
               "label": "启用主动追问",
-              "help": "关闭后不创建一分钟静默决策任务，输入状态决策仍可独立工作。"
+              "help": "关闭后不再按静默时长发起追问。对方开始打字时的判断仍由 typing.nudge 控制。"
             },
             {
               "key": "peer_silence_minutes",
               "type": "number",
               "label": "主动追问阈值（分钟）",
-              "help": "Bot 正常回复后对方持续不回复这么久，创建一次 reply / silent 决策机会；必须大于 0。"
+              "help": "对方持续未回复多少分钟后，判断一次要不要追问。必须大于 0。"
             }
           ]
         },
@@ -514,13 +551,13 @@
           "kind": "object",
           "key": "typing.nudge",
           "label": "久等后的催促",
-          "description": "从 Bot 正常回复起达到总静默阈值，看到对方开始打字时让行动核心决定是否再追问；只在私聊生效。",
+          "description": "私聊中对方沉默一段时间后开始打字时，判断是否追问。",
           "fields": [
             {
               "key": "enabled",
               "type": "boolean",
               "label": "启用催促",
-              "help": "关闭后输入状态通知只被记录后丢弃。"
+              "help": "关闭后，收到正在输入的通知也不会触发追问。"
             },
             {
               "key": "peer_silence_minutes",
@@ -610,13 +647,13 @@
           "kind": "object",
           "key": "desktop_pet",
           "label": "实验性功能 · 桌宠",
-          "description": "实验性功能，默认关闭，开启后可能遇到未知问题。桌宠外壳总开关：桌面窗口、前台感知与桌面主动搭话；关闭后只保留托盘和后端。",
+          "description": "实验性功能，控制桌宠窗口、前台感知和桌面主动搭话。",
           "fields": [
             {
               "key": "enabled",
               "type": "boolean",
               "label": "启用桌宠（实验性）",
-              "help": "实验性功能，可能有未知 bug。开启后启动时创建桌宠窗口并采集前台窗口与键鼠活动；关闭后只保留托盘和后端（QQ 与 WebUI 不受影响），桌面主动搭话一并停用。改动需重启应用生效。"
+              "help": "开启后创建桌宠窗口并采集前台窗口与键鼠活动。关闭后保留托盘和后端，QQ 与 WebUI 仍可用。修改后需重启应用。"
             }
           ]
         }

@@ -11,9 +11,8 @@
   再去首尾空白、截到前 :data:`REGEX_RULE_TEXT_LIMIT` 个字符，然后 ``re.search``；
   不做繁简转换。
 - 冷却按会话各算：键为 ``(pattern, stream_id)``，值为上次注入的毫秒时间。注入概率为
-  ``min(1, 距上次注入 / EXPRESSION_COOLDOWN_MS)``，从没注入过为 1；复用表达方式的
-  冷却时间窗，不另设参数。
-- 同一回合命中多条时，先各自按冷却系数过一次概率，过了的再按冷却系数加权只抽一条；
+  设定概率乘以冷却进度。未使用过或冷却时间为零时，进度为 1。
+- 同一消息命中多条时，每条独立抽取，优先级相同时再按有效概率加权选一条。
   没过的记 ``cooldown``，过了但没抽中的记 ``outvoted``。
 """
 
@@ -25,7 +24,6 @@ from typing import Dict, Iterator, List, Literal, Optional, Sequence, Tuple
 import random
 import re
 
-from .expression import EXPRESSION_COOLDOWN_MS
 from src.core.config.schema import REACTION_GROUP_REFERENCE, RegexRuleConfig
 from src.core.memory.high_frequency import strip_machine_spans
 
@@ -56,11 +54,13 @@ class RuleMatch:
     """本回合的匹配结果。
 
     :ivar reaction: 要注入的替换后反应提示；没有规则被注入时为 ``None``。
+    :ivar mode: 抽中的规则如何影响回复目标，未抽中时不改变决策。
     :ivar outcomes: 每条命中规则的去向，按规则序号排列；没有命中时为空列表。
     """
 
     reaction: Optional[str]
     outcomes: List[RuleOutcome]
+    mode: Literal['normal', 'priority', 'force'] = 'normal'
 
 
 def _matching_rules(
@@ -71,6 +71,8 @@ def _matching_rules(
     """按会话范围清洗并匹配单条消息，供候选入口与正文注入共用。"""
     subject = strip_machine_spans(text).strip()[:REGEX_RULE_TEXT_LIMIT]
     for index, rule in enumerate(rules, start=1):
+        if rule.probability == 0:
+            continue
         if rule.streams and stream_external_id not in rule.streams:
             continue
         match = re.search(rule.pattern, subject)
@@ -94,19 +96,20 @@ def has_matching_regex_rule(
     return any(True for _ in _matching_rules(rules, text, stream_external_id))
 
 
-def _cooldown_factor(last_injected_at: Optional[int], now: int) -> float:
+def _cooldown_factor(last_injected_at: Optional[int], now: int, hours: float) -> float:
     """计算一条规则在当前会话的冷却系数。
 
+    :param hours: 本条规则的冷却小时数，零表示不冷却。
     :param last_injected_at: 该规则在该会话上次注入的毫秒时间；从没注入过为 ``None``。
     :param now: 当前毫秒时间戳。
     :return: [0.0, 1.0] 区间的系数：从没注入过或距上次注入达到
-        :data:`EXPRESSION_COOLDOWN_MS` 为 1.0，刚注入过为 0.0。
+        设定的冷却时长时为 1.0，刚注入过为 0.0。
     副作用：无。
     """
 
-    if last_injected_at is None:
+    if last_injected_at is None or hours == 0:
         return 1.0
-    return max(0.0, min(1.0, (now - last_injected_at) / EXPRESSION_COOLDOWN_MS))
+    return max(0.0, min(1.0, (now - last_injected_at) / (hours * 3_600_000)))
 
 
 def _fill_reaction(reaction: str, match: re.Match[str]) -> str:
@@ -162,14 +165,18 @@ def match_regex_rules(
 
     hits: List[Tuple[int, RegexRuleConfig, re.Match[str], float]] = []
     for index, rule, match in _matching_rules(rules, text, stream_external_id):
-        factor = _cooldown_factor(cooldowns.get((rule.pattern, stream_id)), now)
+        factor = rule.probability * _cooldown_factor(cooldowns.get((rule.pattern, stream_id)), now, rule.cooldown_hours)
         hits.append((index, rule, match, factor))
     if not hits:
         return RuleMatch(reaction=None, outcomes=[])
 
-    # 先各自按冷却系数过一次概率：只命中一条时，注入概率恰为冷却系数。
+    # 每条规则只抽一次，单条命中的概率为设定概率乘以冷却进度。
     passed = [hit for hit in hits if rng.random() < hit[3]]
-    chosen = rng.choices(passed, weights=[hit[3] for hit in passed], k=1)[0] if passed else None
+    # 同一句可能命中多条规则。先按回应方式选最高一档，档内才按实际概率加权。
+    ranks = {'normal': 0, 'priority': 1, 'force': 2}
+    highest = max((ranks[hit[1].mode] for hit in passed), default=-1)
+    pool = [hit for hit in passed if ranks[hit[1].mode] == highest]
+    chosen = rng.choices(pool, weights=[hit[3] for hit in pool], k=1)[0] if pool else None
     outcomes = [
         RuleOutcome(
             rule=index,
@@ -185,4 +192,4 @@ def match_regex_rules(
     if chosen is None:
         return RuleMatch(reaction=None, outcomes=outcomes)
     _index, rule, match, _factor = chosen
-    return RuleMatch(reaction=_fill_reaction(rule.reaction, match), outcomes=outcomes)
+    return RuleMatch(reaction=_fill_reaction(rule.reaction, match), outcomes=outcomes, mode=rule.mode)

@@ -1297,7 +1297,16 @@ function parseRegexRules(personality: Record<string, unknown>, path: string): Re
     if (!Array.isArray(streams) || !streams.every((value) => typeof value === 'string')) {
       throw new Error(`${rulePath} 的 streams 必须是字符串数组`)
     }
+    const mode = entry.mode ?? 'normal'
+    if (mode !== 'normal' && mode !== 'priority' && mode !== 'force') {
+      throw new Error(rulePath + ' 的回应方式无效')
+    }
+    const probability = nonNegativeNumberAtOr(entry, 'probability', 1, rulePath)
+    if (probability > 1) throw new Error(rulePath + ' 的触发概率不能超过 1')
     return {
+      mode,
+      probability,
+      cooldown_hours: nonNegativeNumberAtOr(entry, 'cooldown_hours', 6, rulePath),
       pattern: stringAt(entry, 'pattern', rulePath),
       reaction: stringAt(entry, 'reaction', rulePath),
       streams: [...streams] as string[],
@@ -2487,7 +2496,13 @@ pattern = ${tomlString(rule.pattern)}
 # 命中后给她看的句式；{名字} 换成命名组捕获的文字，〈〉由她按当下对话现编
 reaction = ${tomlString(rule.reaction)}
 # 生效会话 ID；留空表示所有会话
-streams = ${tomlStringArray(rule.streams)}`).join('\n\n')
+streams = ${tomlStringArray(rule.streams)}
+# 普通、优先或强制回应。优先与强制需要分开调用决策和回复模型
+mode = ${tomlString(rule.mode ?? 'normal')}
+# 触发概率为 0 到 1，0 表示停用
+probability = ${rule.probability ?? 1}
+# 冷却小时数，0 表示不冷却
+cooldown_hours = ${rule.cooldown_hours ?? 6}`).join('\n\n')
 }
 
 /**
