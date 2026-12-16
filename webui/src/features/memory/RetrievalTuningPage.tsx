@@ -153,7 +153,7 @@ export function RetrievalTuningPage() {
   const handleSave = async () => {
     const name = profileName.trim()
     if (!name) {
-      setMessage('profile 名不能为空')
+      setMessage('请输入方案名称')
       return
     }
     const params: Record<string, number> = {}
@@ -164,7 +164,7 @@ export function RetrievalTuningPage() {
     setMessage(null)
     try {
       await saveProfile(name, params)
-      setMessage(`profile「${name}」已保存`)
+      setMessage(`方案「${name}」已保存`)
     } catch (err) {
       setMessage(`保存被拒绝：${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -178,7 +178,7 @@ export function RetrievalTuningPage() {
     try {
       await applyProfile(name)
       setDraft({})
-      setMessage(`profile「${name}」已生效，检索链路即时切换`)
+      setMessage(`方案「${name}」已生效`)
     } catch (err) {
       setMessage(`应用失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -192,7 +192,7 @@ export function RetrievalTuningPage() {
     try {
       await rollback()
       setDraft({})
-      setMessage('已回滚到 default，检索链路回到配置初值')
+      setMessage('已恢复默认检索参数（default）')
     } catch (err) {
       setMessage(`回滚失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -219,7 +219,7 @@ export function RetrievalTuningPage() {
 
   return (
     <PageFrame
-      hint="事实召回的排序参数、命名 profile 与弱监督评估；当前生效项同时出现在启动横幅里"
+      hint="调整记忆检索排序，使用历史对话比较草稿和当前方案。"
       actions={
         <Button variant="secondary" onClick={() => void reload()}>
           <RotateCcw className="size-4" aria-hidden="true" />
@@ -246,7 +246,7 @@ export function RetrievalTuningPage() {
                 title="当前生效"
                 actions={
                   <div className="flex items-center gap-2">
-                    <Chip label="profile" value={activeName} />
+                    <Chip label="方案" value={activeName} />
                     {activeName !== 'default' && (
                       <Button
                         size="sm"
@@ -254,7 +254,7 @@ export function RetrievalTuningPage() {
                         disabled={busy}
                         onClick={() => void handleRollback()}
                       >
-                        回滚到 default
+                        恢复默认参数
                       </Button>
                     )}
                   </div>
@@ -264,13 +264,13 @@ export function RetrievalTuningPage() {
                 覆盖 {Object.keys(activeOverrides).length} 项参数
                 {Object.keys(activeOverrides).length > 0 &&
                   `：${Object.keys(activeOverrides).join('、')}`}
-                。应用新 profile 后立即生效，无需重启。
+                。应用方案后立即生效，无需重启。
               </p>
           </section>
 
           <section className="space-y-3 border-b border-border px-6 py-5">
               <SectionTitle
-                title="可调的参数"
+                title="检索参数"
                 actions={
                   <div className="flex items-center gap-2">
                     <Button
@@ -278,13 +278,13 @@ export function RetrievalTuningPage() {
                       disabled={busy}
                       onClick={() => void runCompare()}
                     >
-                      <Play className="h-4 w-4" /> 对比草稿与现行
+                      <Play className="h-4 w-4" /> 对比草稿与当前方案
                     </Button>
                   </div>
                 }
               />
               <p className="text-[13px] text-muted-foreground">
-                {'在「草稿」列填想试的值，留空表示不改；然后点「对比草稿与现行」，看换成草稿后她挑记忆的结果会怎么变。'}
+                {'在「草稿」列填写参数，留空沿用当前值。对比只回放历史记录，不改变线上配置。'}
               </p>
               <div className="overflow-x-auto">
                 {/* 中文含义作主名、参数名降为副行：窄屏下四列也不会把含义挤成一字一行。 */}
@@ -338,11 +338,11 @@ export function RetrievalTuningPage() {
                 <input
                   className="w-48 rounded border bg-transparent px-2 py-1 text-sm"
                   value={profileName}
-                  placeholder="新 profile 名"
+                  placeholder="输入方案名称"
                   onChange={(event) => setProfileName(event.target.value)}
                 />
                 <Button size="sm" variant="secondary" disabled={busy} onClick={() => void handleSave()}>
-                  <Save className="h-4 w-4" /> 保存草稿为 profile
+                  <Save className="h-4 w-4" /> 保存为新方案
                 </Button>
                 <Button
                   size="sm"
@@ -350,7 +350,7 @@ export function RetrievalTuningPage() {
                   disabled={busy}
                   onClick={() => void runCurrent()}
                 >
-                  <Play className="h-4 w-4" /> 只看现行参数
+                  <Play className="h-4 w-4" /> 评估当前参数
                 </Button>
               </div>
           </section>
@@ -360,7 +360,7 @@ export function RetrievalTuningPage() {
               {busy && progress ? <Loading>{progress}</Loading> : null}
               {!busy && !result && (
                 <Empty>
-                  还没跑过。在上面的草稿列改几个参数，点「对比草稿与现行」，就能看到换成草稿后她挑记忆的结果会怎么变。
+                  暂无评估结果。可单独评估当前参数，或填写草稿后比较两组结果。
                 </Empty>
               )}
               {!busy && result?.mode === 'single' && <SingleReport report={result.report} />}
@@ -379,13 +379,13 @@ export function RetrievalTuningPage() {
           </ScrollArea>
         </Pane>
         {overview ? (
-          <Pane width="inspector" aria-label="已保存的 profile">
+          <Pane width="inspector" aria-label="已保存的方案">
             <PaneHeader>
-              <PaneTitle count={overview.profiles.length}>已保存的 profile</PaneTitle>
+              <PaneTitle count={overview.profiles.length}>已保存的方案</PaneTitle>
             </PaneHeader>
             <ScrollArea className="px-6 py-2">
               {overview.profiles.length === 0 ? (
-                <Empty>还没有保存过 profile</Empty>
+                <Empty>暂无已保存的方案</Empty>
               ) : (
                 <div>
                   {overview.profiles.map((profile) => (
@@ -437,18 +437,18 @@ export function RetrievalTuningPage() {
 const VERDICTS = {
   closer: {
     icon: TrendingUp,
-    title: '草稿挑出的记忆，和她实际用过的更接近',
-    note: '换成草稿后，她挑记忆的结果比现在更贴近她以往的挑法。这不等于挑得更对。',
+    title: '草稿与历史记录的吻合度更高',
+    note: '草稿检索到的记忆更接近过去使用的记录。吻合度无法衡量回答质量。',
   },
   farther: {
     icon: TrendingDown,
-    title: '草稿挑出的记忆，和她实际用过的差得更远',
-    note: '换成草稿后，她会挑出不少和以往不同的记忆。不同不一定是坏事，上线前先确认这是你想要的变化。',
+    title: '草稿与历史记录的吻合度更低',
+    note: '请查看差异较大的对话，确认检索结果是否符合预期。',
   },
   similar: {
     icon: Minus,
-    title: '草稿和现行参数挑出的记忆差不多',
-    note: `平均吻合度变化不到 ${NOISE_BAND}，属于正常波动；换成草稿，她挑记忆的结果基本不变。`,
+    title: '两组方案的吻合度接近',
+    note: `平均吻合度变化不到 ${NOISE_BAND}，在设定的波动范围内。`,
   },
 } as const
 
@@ -527,38 +527,38 @@ function SingleReport({ report }: { report: TuningEvalReport }) {
   return (
     <div className="space-y-3">
       <p className="text-[13px]">
-        用现行参数，把最近 {report.sample_count} 次她回了话的对话重新挑了一遍记忆。
+        使用当前参数重新检索了 {report.sample_count} 个历史样本。
       </p>
       <dl>
         <Reading
-          label="重演的回合"
+          label="回放样本"
           value={`${report.sample_count} 次`}
-          detail={`共重演 ${report.replayed_count} 次，其中她回了话、当时也用上了记忆的回合参与打分；数量取决于事件记录保留了多久`}
+          detail={`共回放 ${report.replayed_count} 次，仅对已回复且使用了记忆的记录评分。样本数量受事件保留时间影响。`}
         />
         <Reading
-          label="跟当时对不上"
+          label="候选集变化"
           value={`${report.reconcile_mismatched} / ${report.replayed_count} 次`}
-          detail="按她当时的检索词重新找一遍候选记忆，和当时留下的记录逐条比，顺序或条目有出入的回合。多半是这些记忆后来又被用过、强度变了；这个数越大，吻合度越要打折看"
+          detail="使用相同检索词回放后，候选记忆的内容或顺序发生变化的次数。比例越高，吻合度的参考价值越低。"
         />
         <Reading
           label="吻合度"
           value={`${score(report.ndcg_mean)}（满分 1）`}
-          detail="重新挑出的记忆和她当时实际用的有多接近"
+          detail="本次检索结果与历史记录的重合程度"
         />
         <Reading
-          label="每回合挑出"
+          label="召回条数"
           value={`中位 ${report.recall_count_median} 条 · 平均 ${report.recall_count_mean} 条`}
         />
         <Reading
-          label="漏挑的记忆"
+          label="未召回的记忆"
           value={`${report.displaced_positive_total} 条`}
-          detail="当时用上了、这次没挑上的，所有回合加起来"
+          detail="历史使用但本次未召回的记忆总数"
         />
       </dl>
       {report.per_turn.length > 0 && (
         <details className="rounded-md border border-border p-2">
           <summary className="cursor-pointer text-[13px] text-muted-foreground">
-            逐个回合看（{report.per_turn.length} 个）
+            逐条对比（{report.per_turn.length} 个）
           </summary>
           <div className="mt-2 max-h-72 overflow-auto">
             <table className="w-full text-xs">
@@ -566,10 +566,10 @@ function SingleReport({ report }: { report: TuningEvalReport }) {
                 <tr className="border-b text-left text-muted-foreground">
                   <th className="py-1 pr-3 font-medium">回合编号</th>
                   <th className="py-1 pr-3 font-medium">会话</th>
-                  <th className="py-1 pr-3 font-medium">当时用了</th>
-                  <th className="py-1 pr-3 font-medium">这次挑出</th>
+                  <th className="py-1 pr-3 font-medium">历史使用</th>
+                  <th className="py-1 pr-3 font-medium">本次召回</th>
                   <th className="py-1 pr-3 font-medium">吻合度</th>
-                  <th className="py-1 font-medium">漏挑</th>
+                  <th className="py-1 font-medium">未召回</th>
                 </tr>
               </thead>
               <tbody>
@@ -614,7 +614,7 @@ function CompareReport({
   whitelist: Record<string, TuningParamSpec>
 }) {
   if (!comparison) {
-    return <ErrorText>两次评估没有共同的回合，无法对比。稍后再点一次「对比草稿与现行」。</ErrorText>
+    return <ErrorText>两次评估没有共同的回合，无法对比。稍后再点一次「对比草稿与当前方案」。</ErrorText>
   }
   const verdict = VERDICTS[comparison.verdict]
   const Icon = verdict.icon
@@ -629,21 +629,21 @@ function CompareReport({
         <p className="mt-1 text-[13px] text-muted-foreground">{verdict.note}</p>
       </div>
       <dl>
-        <Reading label="草稿改了" value={changes.join('；')} />
+        <Reading label="参数变更" value={changes.join('；')} />
         <Reading
           label="吻合度"
           value={`${score(comparison.baselineMean)} → ${score(comparison.draftMean)}（${signed(comparison.delta)}）`}
           detail={`现行 → 草稿；变化不到 ${NOISE_BAND} 算正常波动`}
         />
         <Reading
-          label="逐个回合看"
+          label="逐条对比"
           value={`更接近 ${comparison.closerTurns} · 更远 ${comparison.fartherTurns} · 没变 ${comparison.unchangedTurns}`}
           detail={`两次都重演到的回合共 ${comparison.pairedTurns} 个`}
         />
         <Reading
-          label="漏挑的记忆"
+          label="未召回的记忆"
           value={`${comparison.baselineMissed} → ${comparison.draftMissed} 条`}
-          detail="当时用上了、重演时没挑上的，所有回合加起来"
+          detail="历史使用但回放未召回的记忆总数"
         />
       </dl>
       {comparison.changed.length > 0 ? (
@@ -692,16 +692,16 @@ function CompareReport({
 function ReadingGuide() {
   return (
     <div className="rounded-md border border-border px-4 py-3 text-[13px] text-muted-foreground">
-      <p className="font-medium text-foreground">怎么读这些数</p>
+      <p className="font-medium text-foreground">评估口径</p>
       <ul className="mt-1.5 list-disc space-y-1 pl-5">
         <li>
-          {'吻合度单看没有意义。重演用的是她当时的检索词，但那些记忆的强度后来又变过（用过的会变强、久不用的会变淡），当时在场的人也只能按聊天记录估，所以即使参数不变，分数也到不了 1。只拿两组参数的分数对比。'}
+          回放沿用原始检索词。记忆强度会随时间与使用次数变化，在场人物也只能根据聊天记录推断，因此相同参数也可能产生不同结果。
         </li>
         <li>
-          {'分数高只说明和她以往的挑法更像，不说明挑得更对。她以往用的记忆本来就是现行参数挑出来的，所以这里真正能看的是：换成草稿后，她挑记忆的结果会变多少。'}
+          历史记录来自当时的检索方案。吻合度用于比较参数变化的影响，无法单独判断检索质量。
         </li>
         <li>平均吻合度变化不到 {NOISE_BAND}，算正常波动。</li>
-        <li>真要换参数，还得看换上以后她聊天的实际表现。</li>
+        <li>应用前请复核有差异的对话样本。</li>
       </ul>
     </div>
   )

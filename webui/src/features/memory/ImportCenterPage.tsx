@@ -71,7 +71,7 @@ export function ImportCenterPage() {
       setOriginName('')
       setMessage(
         `导入完成：提交 ${got.submitted} 条，新增 ${got.added} 条，` +
-          `去重丢弃 ${got.duplicated} 条，向量化 ${got.embedded} 条`,
+          `跳过重复项 ${got.duplicated} 条，向量化 ${got.embedded} 条`,
       )
     } catch (err) {
       setMessage(`导入失败：${err instanceof Error ? err.message : String(err)}`)
@@ -117,7 +117,7 @@ export function ImportCenterPage() {
 
   return (
     <PageFrame
-      hint="把资料成批写进知识层，按来源批次整批撤销；去重与向量化复用运行期链路"
+      hint="将文本导入知识库，按批次查看或删除导入记录。"
       actions={
         <Button variant="secondary" onClick={() => void reload()}>
           <RotateCcw className="size-4" aria-hidden="true" />
@@ -136,10 +136,13 @@ export function ImportCenterPage() {
               <div className="border-b border-border bg-primary-soft px-6 py-2.5 text-[13px]">{message}</div>
             ) : null}
             <div className="flex max-w-4xl flex-col gap-3 px-6 py-5">
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
+                用空行分隔段落。系统会合并相邻短段，并把独占一行的小标题附在对应内容前。
+              </p>
               <Textarea
                 aria-label="要导入的资料"
                 className="min-h-64"
-                placeholder="粘贴要导入的资料；空行分段，较短的相邻段落合并为一条，单独一行的小标题挂在其下各条开头"
+                placeholder="粘贴文本，或在下方选择 TXT、Markdown 文件"
                 value={text}
                 disabled={busy || inProgress}
                 onChange={(event) => setText(event.target.value)}
@@ -179,7 +182,7 @@ export function ImportCenterPage() {
                 <div className="grid grid-cols-2 gap-x-8 border-y border-border py-2 md:grid-cols-4">
                   <Metric label="提交条目" value={result.submitted} />
                   <Metric label="实际新增" value={result.added} />
-                  <Metric label="去重丢弃" value={result.duplicated} />
+                  <Metric label="跳过重复项" value={result.duplicated} />
                   <Metric label="向量化成功" value={result.embedded} />
                 </div>
               ) : null}
@@ -196,7 +199,7 @@ export function ImportCenterPage() {
               实时条数为零的批次已被撤掉；无批次的存量不受任何删除影响。
             </p>
             {loading && batches.length === 0 ? <Loading>正在读取批次…</Loading> : null}
-            {!loading && batches.length === 0 ? <Empty>还没有导入过批次</Empty> : null}
+            {!loading && batches.length === 0 ? <Empty>暂无导入记录</Empty> : null}
             {batches.map((batch) => (
               <div key={batch.id} className="flex flex-col gap-1.5 border-b border-border-subtle px-6 py-3">
                 <div className="flex items-center gap-2">
