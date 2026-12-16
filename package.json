@@ -35,8 +35,8 @@
     "motion": "^13.1.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "react-router": "^8.3.0",
-    "sharp": "^0.34.4",
+    "react-router": "^8.5.4",
+    "sharp": "^0.35.6",
     "smol-toml": "^1.9.0",
     "tailwind-merge": "^3.6.0",
     "uiohook-napi": "^1.5.5",
@@ -57,6 +57,6 @@
     "vitest": "^4.1.12"
   },
   "overrides": {
-    "tar": "^7.5.22"
+    "tar": "^8.1.9"
   }
 }
