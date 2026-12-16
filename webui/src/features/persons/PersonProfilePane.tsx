@@ -8,6 +8,7 @@
  */
 import { UserRound } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { Link } from 'react-router'
 
 import { PaneEmpty, PaneHeader, PaneTitle, ScrollArea } from '@/components/layout/panes'
 import { Card, CardBody, Chip, Empty, ErrorText, FlatCards, Loading, Progress, SectionHeading, cn } from '@/components/ui'
@@ -123,6 +124,7 @@ function ProfileBody({ profile }: { profile: PersonProfile }) {
         <Card>
           <SectionHeading
             title="事实记忆"
+            actions={<Link className="text-[13px] text-primary-strong hover:underline" to={`/memory/manage?person=${profile.id}`}>管理记忆</Link>}
             subtitle={
               fadedCount > 0
                 ? `${profile.facts.length} 条 · 其中 ${fadedCount} 条渐淡`

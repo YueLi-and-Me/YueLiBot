@@ -225,9 +225,6 @@ function providerFromTemplate(template: ProviderTemplate): ProviderConfig {
     name: template.name,
     kind: template.kind,
     base_url: template.base_url,
-    timeout_ms: 30_000,
-    max_retries: 2,
-    retry_interval_ms: 10_000,
   }
 }
 
@@ -1338,11 +1335,11 @@ function ProviderDialog({
             <Field label="最大重试" htmlFor="provider-max-retries" help="API 请求失败时的最大重试次数。设置为 0 表示不重试。默认值：2">
               <Input id="provider-max-retries" type="number" min={0} value={form.max_retries} onChange={(event) => updateForm({ max_retries: Number(event.target.value) })} placeholder="默认: 2" />
             </Field>
-            <Field label="超时(秒)" htmlFor="provider-timeout" help="单次 API 请求的超时时间（秒）。超时后会触发重试或报错。默认值：30 秒">
-              <Input id="provider-timeout" type="number" min={1} value={Math.round(form.timeout_ms / 1000)} onChange={(event) => updateForm({ timeout_ms: Number(event.target.value) * 1000 })} placeholder="默认: 30" />
+            <Field label="超时(秒)" htmlFor="provider-timeout" help="单次 API 请求的超时时间（秒）。超时后会触发重试或报错。默认值：120 秒">
+              <Input id="provider-timeout" type="number" min={1} value={Math.round(form.timeout_ms / 1000)} onChange={(event) => updateForm({ timeout_ms: Number(event.target.value) * 1000 })} placeholder="默认: 120" />
             </Field>
-            <Field label="重试间隔(秒)" htmlFor="provider-retry-interval" help="两次重试之间的等待时间（秒）。适当的间隔可以避免触发 API 限流。默认值：10 秒">
-              <Input id="provider-retry-interval" type="number" min={1} value={Math.round(form.retry_interval_ms / 1000)} onChange={(event) => updateForm({ retry_interval_ms: Number(event.target.value) * 1000 })} placeholder="默认: 10" />
+            <Field label="重试间隔(毫秒)" htmlFor="provider-retry-interval" help="两次重试之间的等待时间（毫秒）。适当的间隔可以避免触发 API 限流。默认值：800 毫秒">
+              <Input id="provider-retry-interval" type="number" min={0} max={60000} value={form.retry_interval_ms} onChange={(event) => updateForm({ retry_interval_ms: Number(event.target.value) })} placeholder="默认: 800" />
             </Field>
           </div>
         </div>

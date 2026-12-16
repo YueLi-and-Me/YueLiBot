@@ -12,9 +12,10 @@
  *
  * 窄屏（lg 以下）面板改为纵向堆叠，由 Panes 整体滚动，各面板内的滚动区随内容伸长。
  */
+import { Search } from 'lucide-react'
 import type { HTMLAttributes, ReactNode } from 'react'
 
-import { cn } from '@/components/ui'
+import { Input, cn } from '@/components/ui'
 
 /** 面板宽度档位：列表 300px、分区导航 260px、检查器 320px，其余为填充剩余空间。 */
 type PaneWidth = 'list' | 'nav' | 'inspector' | 'fill'
@@ -186,6 +187,21 @@ export function PaneEmpty({ icon, children }: { icon?: ReactNode; children: Reac
     <div className="flex min-h-48 flex-1 flex-col items-center justify-center gap-2 px-6 py-10 text-center text-[13px] text-muted-foreground">
       {icon ? <span className="text-subtle-foreground [&>svg]:size-6">{icon}</span> : null}
       {children}
+    </div>
+  )
+}
+
+/** 在当前列表内即时查找，保留原生搜索框的清空操作。 */
+export function ListSearch({ label, value, onChange }: {
+  label: string
+  value: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <div className="relative min-w-0 flex-1">
+      <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-subtle-foreground" aria-hidden="true" />
+      <Input type="search" aria-label={label} placeholder={label} value={value}
+        onChange={(event) => onChange(event.target.value)} className="w-full bg-muted/40 pl-9" />
     </div>
   )
 }

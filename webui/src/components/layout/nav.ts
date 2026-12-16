@@ -65,8 +65,8 @@ export const NAV_GROUPS: Array<NavGroup> = [
   {
     label: '记忆',
     items: [
-      { to: '/memory', label: '记忆联想网络', icon: Network },
       { to: '/memory/manage', label: '记忆管理', icon: ListChecks },
+      { to: '/memory', label: '记忆联想网络', icon: Network },
       { to: '/memory/tuning', label: '检索调优', icon: SlidersHorizontal },
       { to: '/memory/import', label: '导入中心', icon: PackagePlus },
     ],

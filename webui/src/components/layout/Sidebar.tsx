@@ -168,15 +168,15 @@ function NavEntry({ item, active, collapsed, pillId }: NavEntryProps) {
       aria-label={collapsed ? item.label : undefined}
       aria-current={active ? 'page' : undefined}
       className={cn(
-        'relative flex h-8 items-center gap-2.5 rounded-md text-[13px] whitespace-nowrap transition-colors duration-150',
+        'relative flex h-9 items-center gap-2.5 rounded-md text-[13px] whitespace-nowrap transition-colors duration-150',
         collapsed ? 'justify-center' : 'px-3',
-        active ? 'font-medium text-foreground' : 'text-muted-foreground hover:bg-nav-active/60 hover:text-foreground',
+        active ? 'font-semibold text-primary-strong' : 'text-muted-foreground hover:bg-nav-active/60 hover:text-foreground',
       )}
     >
       {active ? (
         <motion.span
           layoutId={pillId}
-          className="absolute inset-0 rounded-md bg-nav-active"
+          className="absolute inset-0 rounded-lg bg-nav-active"
           transition={PILL_SPRING}
           aria-hidden="true"
         />

@@ -7,16 +7,17 @@
  * 随时点得到。每个业务页面的最外层都是本组件。
  */
 import { ChevronRight, Info, Menu } from 'lucide-react'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router'
 
+import { Dialog } from '@/components/ui'
 import { useNavDrawer } from './AppShell'
 import { findActiveNav } from './nav'
 
 interface PageFrameProps {
   /** 位置路径的末段，例如人物详情页的人名；不传时路径止于页面名。 */
   detail?: ReactNode
-  /** 页面用途的一句话说明，以页面名旁的提示图标呈现，悬停可见。 */
+  /** 页面用途的一句话说明，以页面名旁的提示图标呈现，悬停或点击可见。 */
   hint?: string
   /** 顶栏右侧的页面操作。 */
   actions?: ReactNode
@@ -38,6 +39,7 @@ interface PageFrameProps {
 export function PageFrame({ detail, hint, actions, children }: PageFrameProps) {
   const { pathname } = useLocation()
   const { group, item } = findActiveNav(pathname)
+  const [helpOpen, setHelpOpen] = useState(false)
   const { setOpen } = useNavDrawer()
 
   useEffect(() => {
@@ -70,15 +72,18 @@ export function PageFrame({ detail, hint, actions, children }: PageFrameProps) {
             <h1 className="truncate font-semibold">{item.label}</h1>
           )}
           {hint ? (
-            <span title={hint} className="inline-flex flex-none cursor-help text-subtle-foreground hover:text-muted-foreground">
-              <Info className="size-3.5" aria-hidden="true" />
-              <span className="sr-only">{hint}</span>
-            </span>
+            <button type="button" title={hint} aria-label="查看页面说明" onClick={() => setHelpOpen(true)}
+              className="inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-md text-subtle-foreground hover:bg-muted hover:text-foreground">
+              <Info className="size-4" aria-hidden="true" />
+            </button>
           ) : null}
         </nav>
         {actions ? <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div> : null}
       </header>
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+      <Dialog open={helpOpen} title={item.label} onClose={() => setHelpOpen(false)}>
+        <p className="text-sm leading-relaxed">{hint}</p>
+      </Dialog>
     </div>
   )
 }
