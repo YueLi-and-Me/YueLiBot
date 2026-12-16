@@ -11,6 +11,7 @@
     "static": [
       "send_message",
       "send_record",
+      "transcribe_record",
       "quote_reply",
       "reaction",
       "forward_message",

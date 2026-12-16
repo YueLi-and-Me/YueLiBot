@@ -33,7 +33,7 @@ NapCat 与 SnowLuma 是用户需要自行安装的外部组件，本仓库只提
 
 语音能力分别由 `send_record`（发送音频）和 `transcribe_record`（原生语音转文字）
 表示。共用运行器只按能力选择操作，不按适配器名称分支。
-入站转写在名单过滤之后调用 `get_record_text`，严格读取 `data.text`；失败状态和
+入站转写在名单过滤之后调用 `fetch_ptt_text`，严格读取 `data.text`；失败状态和
 原因可见，不尝试其他接口。QQ 出站的 `voiceData` 与 `segments` 逐项对齐：空串
 发文字，非空 base64 音频转换为 `record` 段。音频字节跨进程传递，不依赖共享路径。
 

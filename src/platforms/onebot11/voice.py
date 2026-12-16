@@ -43,8 +43,9 @@ async def transcribe_inbound(
         try:
             if record_count != 1:
                 raise ValueError('按消息编号转写的接口不支持同一消息包含多个语音段')
+            # NapCat 只认 fetch_ptt_text；SnowLuma 以它为主名，get_record_text 是别名。
             response = await transport.call_action(
-                'get_record_text', {'message_id': event.external_message_id},
+                'fetch_ptt_text', {'message_id': event.external_message_id},
             )
             data = response.get('data')
             if not isinstance(data, Mapping) or not isinstance(data.get('text'), str):

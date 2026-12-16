@@ -40,7 +40,7 @@ async def test_transcription_rebuilds_only_record_segments() -> None:
     assert event.authored_text == '我手写的[语音]\n月璃，早上好'
     assert event.mentioned_me
     assert segments[-1]['type'] == 'record'
-    transport.call_action.assert_awaited_once_with('get_record_text', {'message_id': '123'})
+    transport.call_action.assert_awaited_once_with('fetch_ptt_text', {'message_id': '123'})
 
 
 @pytest.mark.parametrize('response', [{'data': None}, {'data': {'text': ''}}, {'data': {'text': 1}}])
@@ -141,7 +141,7 @@ async def test_runner_transcribes_only_allowed_messages(allowed: bool) -> None:
     runner._group_name_attempted.add('86420')
     await runner._consume_protocol_events('13579', '月璃')
     if allowed:
-        transport.call_action.assert_awaited_once_with('get_record_text', {'message_id': '5001'})
+        transport.call_action.assert_awaited_once_with('fetch_ptt_text', {'message_id': '5001'})
         event = backend.submit_inbound.await_args.args[0]
         assert event.text == '[语音：月璃早安]'
         assert event.authored_text == '月璃早安'
