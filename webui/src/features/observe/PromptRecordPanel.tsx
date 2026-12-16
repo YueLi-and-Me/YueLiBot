@@ -43,7 +43,7 @@ function seconds(value: number | null | undefined): string {
 /** 单条摘要行的标题：任务 + 时间 + 会话与回合。 */
 function summaryTitle(summary: PromptRecordSummary): string {
   const parts = [summary.task]
-  if (summary.turnId !== null) parts.push(`回合 ${summary.turnId}`)
+  if (summary.turnId !== null) parts.push(`处理 ID ${summary.turnId}`)
   if (summary.streamId !== null) parts.push(`会话 ${summary.streamId}`)
   return parts.join(' · ')
 }
@@ -78,7 +78,7 @@ export function PromptRecordPanel({ enabled }: { enabled: boolean }) {
     <Card id="prompt-records" aria-label="分阶段调用记录" className="animate-rise scroll-mt-6">
       <SectionHeading
         title="分阶段调用记录"
-        subtitle="每次模型调用一份，按任务分目录"
+        subtitle="所有会话的模型请求与响应，按任务筛选"
         icon={<Layers />}
         actions={
           <>

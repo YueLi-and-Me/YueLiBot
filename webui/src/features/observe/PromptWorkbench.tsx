@@ -42,7 +42,7 @@ export function PromptWorkbench({ enabled }: { enabled: boolean }) {
     <Card id="prompts" aria-label="提示词工作台" className="animate-rise scroll-mt-6">
       <SectionHeading
         title="提示词工作台"
-        subtitle="本机可编辑；远程连接保持只读"
+        subtitle="本机可编辑模板，远程访问仅可查看"
         icon={<FileText />}
         tint="plum"
         actions={

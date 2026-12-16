@@ -1,5 +1,5 @@
 /**
- * 观察快照的七个业务分区：自身状态、活动时间线、今日方向、打扰预算、感知视觉、会话与语音。
+ * 观察快照的七个业务分区：精力与心情、活动时间线、今日方向、主动发言额度、感知视觉、会话与语音。
  *
  * 分区在会话观察页右侧的检查栏里纵向堆叠，以面板内的扁平分区呈现（由外层的
  * FlatCards 决定）；数据全部来自后端已聚合的快照值，本模块只做展示映射。被
@@ -65,13 +65,13 @@ function MetricList({ children }: { children: ReactNode }) {
  * 渲染自身精力与心情指标和进度条。
  *
  * @param props.payload 后端观察快照。
- * @returns 自身状态分区。
+ * @returns 精力与心情分区。
  */
 function SelfStateSection({ payload }: { payload: ObservabilityPayload }) {
   const energy = payload.selfState.energy
   const mood = payload.selfState.mood
   return (
-    <SectionCard title="自身状态" subtitle="当前精力与心情" icon={<Heart />} tint="plum">
+    <SectionCard title="精力与心情" subtitle="" icon={<Heart />} tint="plum">
       {/* 进度条必须紧跟各自的数值行。改动前两个 Metric 走 MetricList、两条 Progress
           作为列表的兄弟节点排在后面，渲染出来是「两行数字 + 两条无主的条」，
           读者无法判断哪条对应哪个值。 */}
@@ -159,7 +159,7 @@ function ScheduleSection({ payload }: { payload: ObservabilityPayload }) {
   const progress = payload.intentionProgress ?? []
   return (
     <SectionCard
-      title="今天的方向"
+      title="今日安排"
       subtitle={schedule?.date ?? '今日方向'}
       icon={<CalendarClock />}
       tint="amber"
@@ -200,10 +200,10 @@ function ScheduleSection({ payload }: { payload: ObservabilityPayload }) {
 }
 
 /**
- * 渲染主动打扰预算、场景剩余额度和兴趣指标。
+ * 渲染主动主动发言额度、场景剩余额度和兴趣指标。
  *
  * @param props.payload 后端观察快照。
- * @returns 打扰预算分区。
+ * @returns 主动发言额度分区。
  * @remarks 场景可用额度扣除固定预留槽位，保持与后端预算语义一致。
  */
 function BudgetSection({ payload }: { payload: ObservabilityPayload }) {
@@ -212,7 +212,7 @@ function BudgetSection({ payload }: { payload: ObservabilityPayload }) {
   const remaining = numeric(impulse.remaining) ?? 0
   const total = used + remaining
   return (
-    <SectionCard title="打扰预算" subtitle="今日主动额度" icon={<BatteryCharging />} tint="olive">
+    <SectionCard title="主动发言额度" subtitle="今日主动额度" icon={<BatteryCharging />} tint="olive">
       <div className="flex flex-col gap-2">
         <Progress value={used} max={Math.max(1, total)} label="今日主动开口预算" />
         <MetricList>
@@ -220,7 +220,7 @@ function BudgetSection({ payload }: { payload: ObservabilityPayload }) {
           <Metric label="场景可用" value={`${Math.max(0, total - 2 - used)} / ${Math.max(0, total - 2)}`} />
           <Metric label="连续未回应" value={fixed(impulse.ignored)} />
           <Metric label="当前兴趣值" value={fixed(impulse.interest, 2)} />
-          <Metric label="攒满还需" value={`${fixed(impulse.minutesToFull)} 分钟`} />
+          <Metric label="恢复至上限还需" value={`${fixed(impulse.minutesToFull)} 分钟`} />
         </MetricList>
       </div>
     </SectionCard>
@@ -268,7 +268,7 @@ function SensingSection({ payload }: { payload: ObservabilityPayload }) {
 }
 
 /**
- * 渲染当前会话的工作消息数量和参与人物链接。
+ * 渲染当前会话的上下文消息数量和参与人物链接。
  *
  * @param props.payload 后端观察快照。
  * @returns 会话状态分区（宽版）。
@@ -276,26 +276,27 @@ function SensingSection({ payload }: { payload: ObservabilityPayload }) {
 function ConversationSection({ payload }: { payload: ObservabilityPayload }) {
   const participants = payload.conversation.participants
   return (
-    <SectionCard title="会话状态" subtitle="当前工作记忆" icon={<MessageSquare />} tint="coral">
+    <SectionCard title="会话成员" subtitle="当前上下文" icon={<MessageSquare />} tint="coral">
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap gap-1.5">
-          <Chip label="工作消息" value={`${payload.conversation.workingMessages} 条`} />
-          <Chip label="出现人物" value={`${participants.length} 人`} />
+          <Chip label="上下文消息" value={`${payload.conversation.workingMessages} 条`} />
+          <Chip label="参与人数" value={`${participants.length} 人`} />
         </div>
         {!participants.length ? (
           <p className="text-sm text-muted-foreground">这条会话还没有人物发言。</p>
         ) : (
-          <div className="flex flex-wrap gap-1.5">
+          <ul className="max-h-56 divide-y divide-border-subtle overflow-y-auto">
             {participants.map((person) => (
-              <Link
-                key={person.id}
-                to={`/persons/${person.id}`}
-                className="inline-flex max-w-full items-center truncate rounded bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground transition-colors hover:bg-nav-active"
-              >
-                {qqSenderLabel(person.displayName, person.nickname, person.externalId, person.groupCard)}
-              </Link>
+              <li key={person.id} className="flex items-center gap-2 py-2 text-xs">
+                <Link to={`/persons/${person.id}`} className="min-w-0 flex-1 [overflow-wrap:anywhere] hover:underline">
+                  {qqSenderLabel(person.displayName, person.nickname, person.externalId, person.groupCard)}
+                </Link>
+                <Link to={`/memory/manage?person=${person.id}`} className="flex-none text-primary-strong hover:underline">
+                  查看记忆
+                </Link>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </div>
     </SectionCard>
@@ -351,11 +352,11 @@ export function SnapshotSections({ payload }: { payload: ObservabilityPayload })
   return (
     <div className="flex flex-col">
       <SelfStateSection payload={payload} />
+      <ConversationSection payload={payload} />
       <ActivitySection payload={payload} />
       <ScheduleSection payload={payload} />
       <BudgetSection payload={payload} />
       <SensingSection payload={payload} />
-      <ConversationSection payload={payload} />
       <VoiceSection payload={payload} />
     </div>
   )

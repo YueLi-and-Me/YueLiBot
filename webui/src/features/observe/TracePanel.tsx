@@ -5,23 +5,23 @@
  * kind/轮次/时间窗组合过滤与游标翻页；llm_request 事件可隔离重放并对照原
  * 输出与新输出。数据通道由 use-traces hook 提供，被会话观察页引用。
  */
-import { List, RotateCcw } from 'lucide-react'
-import { memo, useCallback, useMemo, useState } from 'react'
+import { BookOpen, ChevronRight, History, RotateCcw } from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
+import { Link } from 'react-router'
 
-import { Button, Card, CardBody, Chip, Empty, Field, Input, SectionHeading, Select, Toggle, cn } from '@/components/ui'
+import { Button, Card, CardBody, Empty, Field, Input, SegmentedTabs, Select, Toggle, cn } from '@/components/ui'
 import { useAuth } from '@/hooks/use-auth'
-import { apiMutate, UnauthorizedError } from '@/lib/api'
+import { useTraceHistory } from '@/hooks/use-traces'
+import { apiFetch, apiMutate, UnauthorizedError } from '@/lib/api'
 import {
   dateTime,
   displayValue,
   elapsedLabel,
-  fixed,
   formatMessages,
   optionalText,
   record,
   text,
-  toolArgumentsLabel,
   traceDetailItems,
   traceKindLabel,
   traceKindQueryValue,
@@ -29,10 +29,12 @@ import {
   traceSourceLabel,
 } from '@/lib/format'
 import type { TraceEntry } from '../../../../electron/shared/ipc.ts'
+import { describeTurn, groupTurns, mergeTurnEntries, summarizeTurns } from './turn-summary'
 
 /** 事件类型过滤选项：协议值保持稳定，界面仅显示中文名。 */
 const KIND_OPTIONS = [
   { value: 'all', label: '全部事件' },
+  { value: 'memory_fact', label: '记忆写入' },
   { value: 'user_input', label: '收到用户消息' },
   { value: 'observation', label: '旁听消息' },
   { value: 'reply_gate', label: '回复门控判定' },
@@ -124,10 +126,12 @@ function ReplayControl({ seq }: { seq: number }) {
             重放对照 · {result.originalPromptHash} → {result.replayPromptHash}
           </strong>
           <div className="grid gap-2 sm:grid-cols-2">
-            {([
-              ['原输出', result.originalOutput],
-              ['新输出', result.replayOutput],
-            ] as Array<[string, string]>).map(([label, value]) => (
+            {(
+              [
+                ['原输出', result.originalOutput],
+                ['新输出', result.replayOutput],
+              ] as Array<[string, string]>
+            ).map(([label, value]) => (
               <div key={label} className="flex min-w-0 flex-col gap-1">
                 <span className="text-[11px] text-muted-foreground">{label}</span>
                 <pre className="max-h-64 overflow-auto rounded-lg border border-terminal-border bg-terminal p-3 font-mono text-xs whitespace-pre-wrap text-terminal-foreground">
@@ -142,47 +146,81 @@ function ReplayControl({ seq }: { seq: number }) {
   )
 }
 
-/** 把事件剩余字段渲染成独立中文信息块，避免 JSON 串堆在同一行。 */
-function TraceDetails({ entry }: { entry: TraceEntry }) {
-  const items = traceDetailItems(entry)
-  if (!items.length) return null
+// 来源已经显示在批次标题中，逐条消息单独显示发送人。扩展字段保留后端原名。
+const HEADER_FIELDS = new Set([
+  'platform', 'streamId', 'streamKind', 'streamExternalId', 'streamName', 'personId', 'personKind',
+  'senderExternalId', 'senderGroupCard', 'senderDisplayName', 'senderNickname', 'senderLabel',
+  'stage', 'stageLabel', 'botName', 'messages',
+])
+
+/** 字段按行排版。长文本允许换行和内部滚动，避免截掉决策原因和工具返回值。 */
+function TraceDetails({ entry, raw = false }: { entry: TraceEntry; raw?: boolean }) {
+  const message = entry.kind === 'user_input' || entry.kind === 'llm_final' || entry.kind === 'observation'
+  const items = traceDetailItems(entry).filter(({rawKey}) => !HEADER_FIELDS.has(rawKey) &&
+    !(message && rawKey === 'text') && !rawKey.startsWith('renderParams.'))
+  if (raw) return (
+    <pre className="max-h-96 overflow-auto rounded-lg bg-terminal p-3 text-xs whitespace-pre-wrap text-terminal-foreground [overflow-wrap:anywhere]">
+      {JSON.stringify(entry, null, 2)}
+    </pre>
+  )
   return (
-    <div className="flex min-w-0 flex-wrap gap-1.5">
-      {items.map((item) => (
-        <Chip key={item.rawKey} label={item.label} value={item.value} />
-      ))}
-    </div>
+    <>
+      {message && <p className="whitespace-pre-wrap text-sm leading-relaxed">{text(entry.text)}</p>}
+      {!!items.length && <dl className="flex min-w-0 flex-col gap-1 text-[13px] leading-relaxed">
+        {items.map((item) => (
+          <div key={item.rawKey} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+            <dt className="text-xs text-muted-foreground" title={item.rawKey}>{item.label}</dt>
+            <dd className="max-h-64 min-w-0 flex-[1_1_10rem] overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{item.value}</dd>
+          </div>
+        ))}
+      </dl>}
+      {entry.messages != null && (
+        <pre tabIndex={0} aria-label="模型请求全文" className="max-h-56 overflow-auto rounded-lg bg-terminal p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-terminal-foreground [overflow-wrap:anywhere]">
+          {formatMessages(entry.messages)}
+        </pre>
+      )}
+      {entry.renderParams != null && (
+        <div className="text-xs text-muted-foreground">模板参数
+          <pre tabIndex={0} className="mt-1 max-h-36 overflow-auto rounded-md bg-muted p-2 whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">{JSON.stringify(entry.renderParams, null, 2)}</pre>
+        </div>
+      )}
+    </>
   )
 }
 
-/**
- * 折叠的模型提示词查看器：展开时才把提示词全文挂载进 DOM。
- *
- * @param props.messages llm_request 事件携带的完整请求消息。
- * @returns 折叠条；展开后为终端样式的提示词全文。
- * @remarks 原生 <details> 只是视觉隐藏，子树无论展开与否都会进入 DOM 与布局；
- * 提示词全文可达数万字符，30 个轮次卡片常驻挂载会把页面 DOM 推至上万节点，
- * 事件突发时的整表重渲染表现为百毫秒级长任务。改为受控展开，折叠时零成本。
- */
-function PromptDetails({ messages }: { messages: TraceEntry['messages'] }) {
-  const [open, setOpen] = useState(false)
+/** 以事件序号为顺序，保留时间、消息目标和每次调用的独立记录。 */
+const TimelineEvent = memo(function TimelineEvent({ entry, start, target, raw }: {
+  entry: TraceEntry
+  start: number
+  target: boolean
+  raw: boolean
+}) {
+  const stage = entry.kind === 'stage'
+  const failed = entry.kind === 'llm_error' || entry.kind === 'delivery_failed' || (stage && entry.stage === 'failed')
+  const author = entry.kind === 'user_input' || entry.kind === 'observation'
   return (
-    <div className="flex flex-col gap-1.5">
-      <button
-        type="button"
-        onClick={() => setOpen((current) => !current)}
-        className="cursor-pointer self-start text-xs font-medium text-primary-strong select-none"
-      >
-        {open ? '收起发送给模型的提示词' : '展开发送给模型的提示词'}
-      </button>
-      {open ? (
-        <pre className="max-h-72 overflow-auto rounded-lg border border-terminal-border bg-terminal p-3 font-mono text-xs whitespace-pre-wrap text-terminal-foreground">
-          {formatMessages(messages)}
-        </pre>
-      ) : null}
-    </div>
+    <li className="relative min-w-0 space-y-1.5 border-l border-border pb-5 pl-5 last:border-transparent last:pb-0 [content-visibility:auto] [contain-intrinsic-size:auto_96px]">
+      <span aria-hidden="true" className={cn('absolute top-1.5 -left-[5px] size-[9px] rounded-full ring-4 ring-card',
+        failed ? 'bg-destructive' : stage && entry.stage === 'replied' ? 'bg-success' : stage ? 'bg-input' : 'bg-primary')} />
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <strong className={cn('text-[13px] font-semibold', failed && 'text-destructive')} title={entry.kind}>
+          {stage && optionalText(entry.stageLabel) ? text(entry.stageLabel) : traceKindLabel(entry.kind)}
+        </strong>
+        <span className="font-mono text-[11px] tabular-nums text-muted-foreground" title={dateTime(entry.at)}>
+          {dateTime(entry.at).split(' ').pop()} · +{elapsedLabel(Math.max(0,entry.at-start))}
+        </span>
+        {entry.seq != null && <span className="ml-auto text-[11px] text-subtle-foreground">#{entry.seq}</span>}
+      </div>
+      {author && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        {traceSenderLabel(entry)}
+        {target && <span className="rounded bg-primary-soft px-1.5 py-0.5 text-primary-strong">回应对象</span>}
+        {entry.personId != null && <Link to={`/memory/manage?person=${entry.personId}`} className="text-primary-strong hover:underline">查看记忆 #{entry.personId}</Link>}
+      </div>}
+      <TraceDetails entry={entry} raw={raw} />
+      {entry.kind === 'llm_request' && typeof entry.seq === 'number' && <ReplayControl seq={entry.seq} />}
+    </li>
   )
-}
+})
 
 /**
  * 逆序找到指定类型的最后一条事件。
@@ -217,36 +255,7 @@ interface TurnCardProps {
   entries: TraceEntry[]
   /** 是否展开为该轮全部事件的完整列表。 */
   expanded: boolean
-  onShowTurn: (turnId: number) => void
-  onCollapse: (turnId: number) => void
-}
-
-/** 一轮对话的终局阶段：一轮正常对话恰好到达其中之一次。 */
-const TERMINAL_STAGES = new Set(['replied', 'gated', 'failed'])
-
-/**
- * 判断分组是否混入了多轮对话的事件。
- *
- * 轮次编号是进程内计数器、每次启动从 0 重来（chat.py `ChatService._next_turn`），
- * 而事件账本跨重启持久化，不同启动的回合会共用同一编号。一轮对话内全部
- * user_input 都先于终局阶段发出（批量消息也不例外），因此「终局阶段多于一个」
- * 或「终局之后又出现 user_input」都说明该组是多次对话的拼接，摘要不能跨轮配对。
- *
- * @param entries 单组事件列表（按时间升序）。
- * @returns 该组是否混有多轮对话。
- */
-function isMergedTurnGroup(entries: TraceEntry[]): boolean {
-  let terminals = 0
-  let seenTerminal = false
-  for (const entry of entries) {
-    if (entry.kind === 'stage' && TERMINAL_STAGES.has(optionalText(entry.stage))) {
-      terminals += 1
-      seenTerminal = true
-    } else if (entry.kind === 'user_input' && seenTerminal) {
-      return true
-    }
-  }
-  return terminals > 1
+  onShowTurn: () => void
 }
 
 /**
@@ -255,7 +264,7 @@ function isMergedTurnGroup(entries: TraceEntry[]): boolean {
  */
 function sameTurnCard(prev: TurnCardProps, next: TurnCardProps): boolean {
   if (prev.turnId !== next.turnId || prev.expanded !== next.expanded) return false
-  if (prev.onShowTurn !== next.onShowTurn || prev.onCollapse !== next.onCollapse) return false
+  if (prev.onShowTurn !== next.onShowTurn) return false
   const before = prev.entries
   const after = next.entries
   if (before.length !== after.length) return false
@@ -268,11 +277,9 @@ function sameTurnCard(prev: TurnCardProps, next: TurnCardProps): boolean {
  * @param props.turnId 轮次 ID。
  * @param props.entries 该轮次的全部事件。
  * @param props.expanded 是否展开为全部事件的完整列表。
- * @param props.onShowTurn 「查看该轮全部事件」回调。
- * @param props.onCollapse 「收起事件列表」回调。
+ * @param props.onShowTurn 「事件详情」回调。
  * @returns 轮次卡片；含 llm_error 时描边标红。
- * @remarks 默认只给一屏能看完的摘要：用户原话一行、她的回复一行、结论一行，
- * 全部细节留给展开态。头部只渲染有真实取值的字段：主动评估类事件（interest、
+ * @remarks 默认显示完整处理过程，摘要视图展示消息来源、回应对象和处理结果。头部只渲染有真实取值的字段：主动评估类事件（interest、
  * proactive_intent 等）由后台回路发出，从来不携带来源字段，这类轮次的头部
  * 不再硬凑「来源 / 会话 / 人物」，改用事件条数与耗时。轮次编号跨重启被复用、
  * 多轮对话混入同组时（见 isMergedTurnGroup）不生成配对摘要与耗时，只提示展开。
@@ -280,74 +287,113 @@ function sameTurnCard(prev: TurnCardProps, next: TurnCardProps): boolean {
  * 一条新事件整个 TracePanel 都会重渲染，但只有事件真正发生变化的轮次卡片
  * 才需要重新提交，其余卡片按引用比较整体跳过。
  */
-const TurnCard = memo(function TurnCard({ turnId, entries, expanded, onShowTurn, onCollapse }: TurnCardProps) {
-  const origin = entries.find((entry) => entry.platform !== undefined)
-  const hasError = entries.some((entry) => entry.kind === 'llm_error')
-  const userInput = entries.find((entry) => entry.kind === 'user_input')
-  const botReply = findLastKind(entries, 'llm_final')
+const TurnCard = memo(function TurnCard({ turnId, entries, expanded, onShowTurn }: TurnCardProps) {
+  const [raw, setRaw] = useState(false)
+  const origin =
+    entries.find((entry) => entry.kind === 'user_input') ??
+    entries.find((entry) => entry.platform !== undefined) ??
+    entries[0]
+  const hasError = entries.some(
+    (entry) => entry.kind === 'llm_error' || (entry.kind === 'stage' && entry.stage === 'failed'),
+  )
+  const {
+    ambiguous: mergedTurns,
+    responded,
+    label,
+    inputs,
+    targets,
+    body,
+    terminal,
+    output,
+  } = describeTurn(entries)
   const observation = findLastKind(entries, 'observation')
   const llmError = findLastKind(entries, 'llm_error')
   const firstEntry = entries[0]
-  const lastEntry = entries[entries.length - 1]
+  const lastEntry = terminal ?? entries[entries.length - 1]
   const durationMs =
     entries.length > 1 && firstEntry !== undefined && lastEntry !== undefined
       ? Math.max(0, lastEntry.at - firstEntry.at)
       : 0
-  const senderName = origin ? optionalText(origin.senderDisplayName) : ''
   const sourceName = origin ? traceSourceLabel(origin) : ''
   /* 编号被多次对话复用的分组不做配对摘要与耗时：跨轮配对会把不存在的
    * 问答组合说成事实，首尾相减的耗时同样失真；条数仍是真实计数，保留。 */
-  const mergedTurns = isMergedTurnGroup(entries)
   return (
     <article
       className={cn(
-        'flex flex-col gap-2.5 rounded-lg border border-border bg-muted/40 p-4',
-        hasError && 'border-destructive/40 bg-destructive-soft/60',
+        'flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4 [overflow-wrap:anywhere]',
+        hasError && 'border-destructive/40',
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <strong className="text-[13px] font-semibold">
-          第 {turnId} 轮
-          {senderName ? ` · ${senderName}` : ''}
-          {sourceName ? ` · 来源：${sourceName}` : ''}
-          {origin?.streamId != null ? ` · 会话 #${origin.streamId}` : ''}
-          {origin?.personId != null ? ` · 人物 #${origin.personId}` : ''}
-          <span className="ml-2 font-mono text-xs font-normal text-muted-foreground tabular-nums">
-            {entries.length} 条{mergedTurns ? '' : ` · 耗时 ${elapsedLabel(durationMs)}`}
-          </span>
-          {hasError ? (
-            <span className="ml-2 rounded-full bg-destructive-soft px-2 py-0.5 text-xs font-medium text-destructive">
-              模型错误
-            </span>
-          ) : null}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        <strong
+          className={cn(
+            'rounded-md px-2 py-1 font-medium',
+            responded
+              ? 'bg-success-soft text-success'
+              : label === '处理失败'
+                ? 'bg-destructive-soft text-destructive'
+                : 'bg-muted text-muted-foreground',
+          )}
+        >
+          {label}
         </strong>
-        {expanded ? (
-          <Button variant="ghost" size="sm" onClick={() => onCollapse(turnId)}>
-            收起事件列表
-          </Button>
-        ) : (
-          <Button variant="ghost" size="sm" onClick={() => onShowTurn(turnId)}>
-            查看该轮全部事件
-          </Button>
-        )}
+        <span className="tabular-nums">{dateTime(firstEntry?.at)}</span>
+        <span className="font-mono" title="所有会话共用的处理编号">
+          ID {turnId}
+        </span>
+        <span>
+          {entries.length} 个事件{mergedTurns || entries.length < 2 ? '' : ` · ${elapsedLabel(durationMs)}`}
+        </span>
+        {expanded ? <Button className="ml-auto" size="sm" variant="ghost" aria-pressed={raw} onClick={() => setRaw(!raw)}>
+          {raw ? '中文字段' : '原始数据'}
+        </Button> : <Button className="ml-auto" size="sm" variant="ghost" onClick={onShowTurn}>
+          处理过程 <ChevronRight className="size-3.5" />
+        </Button>}
       </div>
+      {!mergedTurns && origin && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {sourceName && <span>{sourceName}</span>}
+          {origin.streamId != null && <span>会话 #{origin.streamId}</span>}
+          {inputs.length > 1 && <span>{inputs.length} 条消息合并处理</span>}
+        </div>
+      )}
       {expanded ? null : (
         <div className="flex flex-col gap-1.5">
           {mergedTurns ? (
-            <p className="text-[13px] text-muted-foreground">
-              轮次编号在进程重启后被复用，该组混有多轮对话的事件；为避免错配不生成摘要，请展开逐条查看。
-            </p>
+            <p className="text-[13px] text-muted-foreground">多轮对话使用了同一编号，请展开事件详情核对原文。</p>
           ) : (
             <>
-              {userInput ? (
-                <p className="truncate text-[13px]" title={text(userInput.text)}>
-                  {sourceName ? `[${sourceName}] ` : ''}{traceSenderLabel(userInput)}：{text(userInput.text)}
+              {inputs.map((input, index) => (
+                <div key={input.seq ?? index} className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span className="font-medium">{traceSenderLabel(input)}</span>
+                    {targets.includes(input.messageId) && (
+                      <span className="text-primary-strong">{responded ? '回应对象' : '选中消息'}</span>
+                    )}
+                    {input.personId != null && (
+                      <Link
+                        to={`/memory/manage?person=${input.personId}`}
+                        className="inline-flex items-center gap-1 text-primary-strong hover:underline"
+                      >
+                        <BookOpen className="size-3.5" />
+                        查看记忆 #{input.personId}
+                      </Link>
+                    )}
+                  </div>
+                  <p className="line-clamp-4 text-sm leading-relaxed" title={text(input.text)}>
+                    {text(input.text)}
+                  </p>
+                </div>
+              ))}
+              {typeof body === 'string' && body.trim() ? (
+                <p
+                  className="mt-1 line-clamp-5 rounded-lg bg-primary-soft px-3 py-2 text-sm leading-relaxed"
+                  title={body}
+                >
+                  {optionalText(output?.botName) || '月璃'}：{body}
                 </p>
-              ) : null}
-              {botReply ? (
-                <p className="truncate rounded-md bg-primary-soft px-2.5 py-1.5 text-[13px]" title={text(botReply.text)}>
-                  {optionalText(botReply.botName) || 'Bot'}：{text(botReply.text)}
-                </p>
+              ) : optionalText(terminal?.detail) && !observation ? (
+                <p className="text-[13px] text-muted-foreground">{text(terminal?.detail)}</p>
               ) : null}
               {observation ? (
                 <p className="truncate text-[13px] text-warning">未回复：{displayValue(observation.reason)}</p>
@@ -357,89 +403,24 @@ const TurnCard = memo(function TurnCard({ turnId, entries, expanded, onShowTurn,
                   模型调用失败：{displayValue(llmError.errorKind)} · {text(llmError.message)}
                 </p>
               ) : null}
-              {!userInput && !botReply && !observation && !llmError ? (
+              {!inputs.length && !body && !terminal && !observation && !llmError ? (
                 <p className="truncate text-[13px] text-muted-foreground">{kindCountLabel(entries)}</p>
               ) : null}
             </>
           )}
         </div>
       )}
-      {expanded ? entries.map((entry, index) => {
-        const key = `${entry.seq ?? index}-${entry.kind}`
-        if (entry.kind === 'user_input') {
-          return (
-            <p key={key} className="text-[13px]">
-              {traceSourceLabel(entry) ? `[${traceSourceLabel(entry)}] ` : ''}
-              {traceSenderLabel(entry)}：{text(entry.text)}
-            </p>
-          )
-        }
-        if (entry.kind === 'llm_request') {
-          return (
-            <div key={key} className="flex flex-col gap-2">
-              <PromptDetails messages={entry.messages} />
-              {typeof entry.seq === 'number' ? <ReplayControl seq={entry.seq} /> : null}
-            </div>
-          )
-        }
-        if (entry.kind === 'llm_final') {
-          return (
-            <p key={key} className="rounded-md bg-primary-soft px-2.5 py-1.5 text-[13px]">
-              {optionalText(entry.botName) || 'Bot'}：{text(entry.text)}
-            </p>
-          )
-        }
-        if (entry.kind === 'memory_fact') {
-          return (
-            <div key={key} className="flex flex-wrap gap-1.5">
-              <Chip label="记忆" value={`[${displayValue(entry.memoryKind)}] ${text(entry.content)}`} />
-            </div>
-          )
-        }
-        if (entry.kind === 'mood_delta') {
-          return (
-            <div key={key} className="flex flex-wrap gap-1.5">
-              <Chip label="心情" value={`好感 ${fixed(entry.favor)} · 精力 ${fixed(entry.energy)}`} />
-            </div>
-          )
-        }
-        if (entry.kind === 'llm_error') {
-          return (
-            <div key={key} className="flex flex-wrap gap-1.5">
-              <Chip label="错误" value={`${displayValue(entry.errorKind)} · ${text(entry.message)}`} />
-            </div>
-          )
-        }
-        if (entry.kind === 'tool_execution') {
-          const argumentsLabel = toolArgumentsLabel(entry.arguments)
-          const observationText = optionalText(entry.observation)
-          return (
-            <div key={key} className="flex flex-col gap-1.5">
-              <div className="flex flex-wrap gap-1.5">
-                <Chip
-                  label="工具"
-                  value={`${displayValue(entry.toolName)} · ${displayValue(entry.eventStatus)} · ${displayValue(entry.durationMs)}ms`}
-                />
-                {argumentsLabel ? <Chip label="入参" value={argumentsLabel} /> : null}
-              </div>
-              {/* 工具结果是这一轮决策读到的全部材料，原样展示，不做摘要。 */}
-              {observationText ? (
-                <pre className="max-h-72 overflow-auto rounded-lg border border-terminal-border bg-terminal p-3 font-mono text-xs whitespace-pre-wrap text-terminal-foreground">
-                  {observationText}
-                </pre>
-              ) : null}
-            </div>
-          )
-        }
-        return (
-          <div key={key} className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-card/70 px-2.5 py-2">
-            <strong className="text-xs font-semibold text-accent-foreground" title={entry.kind}>
-              {traceKindLabel(entry.kind)}
-            </strong>
-            <TraceDetails entry={entry} />
-          </div>
-        )
-      }) : null}
+      {expanded && (
+        <>
+          {mergedTurns && <p className="text-xs text-warning">此编号包含多次处理，以下按原始事件顺序展示。</p>}
+          <ol aria-label="处理时间线" className="mt-2 ml-1 min-w-0">
+            {entries.map((entry,index) => (
+              <TimelineEvent key={entry.seq ?? `live-${index}`} entry={entry} start={firstEntry?.at ?? entry.at}
+                target={targets.includes(entry.messageId)} raw={raw} />
+            ))}
+          </ol>
+        </>
+      )}
     </article>
   )
 }, sameTurnCard)
@@ -452,7 +433,7 @@ const TurnCard = memo(function TurnCard({ turnId, entries, expanded, onShowTurn,
  */
 const BackgroundRow = memo(function BackgroundRow({ entry }: { entry: TraceEntry }) {
   return (
-    <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-card/70 px-2.5 py-2">
+    <div className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border/70 bg-card/70 px-2.5 py-2 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
         <span className="flex-none text-muted-foreground tabular-nums">{dateTime(entry.at)}</span>
         <strong className="flex-none font-semibold text-accent-foreground" title={entry.kind}>
@@ -478,12 +459,77 @@ const BackgroundRow = memo(function BackgroundRow({ entry }: { entry: TraceEntry
   )
 })
 
+// 独立读取轮次，避免查看详情替换整个列表。旧记录可能有重复编号，必须同时限定会话。
+function TurnDetails({
+  groupKey,
+  onShowTurn,
+  ...props
+}: Omit<TurnCardProps, 'onShowTurn'> & {
+  groupKey: string
+  onShowTurn: (key: string) => void
+}) {
+  const open = useCallback(() => onShowTurn(groupKey), [groupKey, onShowTurn])
+  const { expanded, turnId, entries } = props
+  const stream = entries[0]?.streamId
+  const { handleUnauthorized } = useAuth()
+  const [detail, setDetail] = useState<TraceEntry[] | null>(null)
+  const [notice, setNotice] = useState('')
+  useEffect(() => {
+    setDetail(null)
+    setNotice('')
+    if (!expanded || stream == null) return
+    let cancelled = false
+    const params = new URLSearchParams({
+      limit: String(SEARCH_LIMIT),
+      turnId: String(turnId),
+      streamId: String(stream),
+    })
+    // 历史筛选和实时窗口均可能截断批次，沿游标补全这一批，切换后停止翻页。
+    const readPages = async () => {
+      const pages: TraceEntry[] = []
+      const seen = new Set<number>()
+      do {
+        const result = await apiFetch<{ events: TraceEntry[]; nextCursor: number | null }>(`/events?${params}`)
+        if (cancelled) return
+        pages.push(...result.events.filter((event) => event.streamId === stream && event.turnId === turnId))
+        if (result.nextCursor == null) break
+        if (seen.has(result.nextCursor)) throw new Error('事件分页游标重复')
+        seen.add(result.nextCursor)
+        params.set('cursor', String(result.nextCursor))
+      } while (!cancelled)
+      setDetail(pages)
+    }
+    void readPages()
+      .catch((error: unknown) => {
+        if (cancelled) return
+        if (error instanceof UnauthorizedError) handleUnauthorized(error)
+        else setNotice(`无法补全历史事件：${error instanceof Error ? error.message : String(error)}`)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [expanded, stream, turnId, handleUnauthorized])
+  const combined = useMemo(() => {
+    if (!expanded || !detail) return entries
+    return mergeTurnEntries(entries, detail)
+  }, [expanded, detail, entries])
+  return (
+    <>
+      {expanded && stream != null && !detail && !notice && <span className="text-xs text-muted-foreground">正在补全处理记录…</span>}
+      <TurnCard {...props} onShowTurn={open} entries={combined} />
+      {expanded && notice && (
+        <p role="status" className="text-xs text-warning">
+          {notice}
+        </p>
+      )}
+    </>
+  )
+}
+
 /** TracePanel 的入参：事件通道状态与当前会话流。 */
 interface TracePanelProps {
   traces: TraceEntry[]
   skippedCount: number
-  historyCursor: number | null
-  search: (params: URLSearchParams, append: boolean) => Promise<string>
   /** 当前选中的会话流 ID 文本（stream 下拉框值）。 */
   streamId: string
 }
@@ -494,91 +540,76 @@ interface TracePanelProps {
  * @param props 事件通道状态与检索方法。
  * @returns 事件账本卡片。
  */
-export function TracePanel({ traces, skippedCount, historyCursor, search, streamId }: TracePanelProps) {
+export function TracePanel({ traces, skippedCount, streamId }: TracePanelProps) {
   const [kindFilter, setKindFilter] = useState('all')
   const [currentStreamOnly, setCurrentStreamOnly] = useState(true)
   const [turnIdInput, setTurnIdInput] = useState('')
   const [kindsInput, setKindsInput] = useState('')
   const [sinceInput, setSinceInput] = useState('')
   const [untilInput, setUntilInput] = useState('')
-  const [searchStatus, setSearchStatus] = useState('')
-  const [searching, setSearching] = useState(false)
-  /** 当前展开为完整事件列表的轮次；`null` 表示全部卡片都是摘要态。 */
-  const [expandedTurnId, setExpandedTurnId] = useState<number | null>(null)
+  const { history, historyCursor, search, searching, scope, status, resume } = useTraceHistory()
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [view, setView] = useState<'process' | 'summary' | 'background'>('process')
+  const [expandedTurnId, setExpandedTurnId] = useState<string | null>(null)
+  const [turnLimit, setTurnLimit] = useState(30)
+  const allStreams = history !== null && !scope
 
   const visible = useMemo(
     () =>
-      traces.filter((entry) => {
-        const kindMatches = kindFilter === 'all' || entry.kind === kindFilter
-        const streamMatches = entry.streamId == null || entry.streamId === Number(streamId)
-        return kindMatches && streamMatches
+      (history ?? traces).filter((entry) => {
+        const streamMatches =
+          allStreams || entry.streamId === Number(streamId) || (entry.streamId == null && entry.turnId == null)
+        return streamMatches
       }),
-    [traces, kindFilter, streamId],
+    [history, traces, streamId, allStreams],
   )
 
-  const turnGroups = useMemo(() => {
-    const grouped = new Map<number, TraceEntry[]>()
-    for (const entry of visible) {
-      if (entry.turnId == null) continue
-      const group = grouped.get(entry.turnId) ?? []
-      group.push(entry)
-      grouped.set(entry.turnId, group)
-    }
-    return [...grouped.entries()].reverse().slice(0, 30)
-  }, [visible])
-
+  const turnGroups = useMemo(() => groupTurns(visible, kindFilter), [visible, kindFilter])
+  const summary = useMemo(() => summarizeTurns(turnGroups), [turnGroups])
   const backgroundEntries = useMemo(
-    () => visible.filter((entry) => entry.turnId == null).slice(-300),
-    [visible],
+    () =>
+      visible
+        .filter((entry) => entry.turnId == null && (kindFilter === 'all' || entry.kind === kindFilter))
+        .slice(-300)
+        .reverse(),
+    [visible, kindFilter],
   )
 
-  /** 组装检索查询参数；`cursor` 仅翻页时携带。 */
-  const buildParams = (cursor: number | null): URLSearchParams => {
+  /** 新查询仅使用表单条件，翻页复用上一次已提交的参数。 */
+  const buildParams = (): URLSearchParams => {
     const params = new URLSearchParams({ limit: String(SEARCH_LIMIT) })
     if (currentStreamOnly && streamId) params.set('streamId', streamId)
     if (turnIdInput) params.set('turnId', turnIdInput)
-    for (const kind of kindsInput.split(/[,，]/).map((value) => value.trim()).filter(Boolean)) {
+    for (const kind of kindsInput
+      .split(/[,，、]/)
+      .map((value) => value.trim())
+      .filter(Boolean)) {
       params.append('kind', traceKindQueryValue(kind))
     }
     const since = localDateTimeMs(sinceInput)
     const until = localDateTimeMs(untilInput)
     if (since !== null) params.set('since', String(since))
     if (until !== null) params.set('until', String(until))
-    if (cursor !== null) params.set('cursor', String(cursor))
     return params
   }
 
-  const runSearch = async (append: boolean) => {
-    setSearching(true)
-    setSearchStatus('正在检索…')
-    const message = await search(buildParams(append ? historyCursor : null), append)
-    if (message) setSearchStatus(message)
-    setSearching(false)
+  const runSearch = (append: boolean) => {
+    if (!append) {
+      setExpandedTurnId(null)
+      setKindFilter('all')
+      setTurnLimit(30)
+    }
+    void search(buildParams(), append)
   }
 
-  /** 从任意事件卡片切换到指定轮次的完整历史，并把该卡片展开为完整事件列表。 */
-  /* useCallback 固定引用：TurnCard 的 memo 比较依赖 onShowTurn 引用稳定。 */
-  const showTurn = useCallback((turnId: number) => {
-    setCurrentStreamOnly(false)
-    setTurnIdInput(String(turnId))
-    setKindsInput('')
-    setSinceInput('')
-    setUntilInput('')
-    setSearching(true)
-    setSearchStatus('正在检索…')
-    const params = new URLSearchParams({ limit: String(SEARCH_LIMIT), turnId: String(turnId) })
-    void search(params, false).then((message) => {
-      if (message) setSearchStatus(message)
-      setExpandedTurnId(turnId)
-      setSearching(false)
-    })
-  }, [search])
-
-  /** 把展开的轮次卡片收回到摘要态。 */
-  /* useCallback 固定引用：TurnCard 的 memo 比较依赖 onCollapse 引用稳定。 */
-  const collapseTurn = useCallback((turnId: number) => {
-    setExpandedTurnId((current) => (current === turnId ? null : current))
+  // 展开状态同时绑定会话与轮次，全局检索中不同会话可能有相同的轮次编号。
+  const showTurn = useCallback((key: string) => {
+    setExpandedTurnId(key)
+    setView('process')
   }, [])
+  const current = turnGroups.find((group) => group.key === expandedTurnId) ?? turnGroups[0]
+  const selectedIndex = current ? turnGroups.indexOf(current) : -1
+  const timeline = view === 'process' && current ? [current] : turnGroups.slice(0, turnLimit)
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault()
@@ -587,105 +618,174 @@ export function TracePanel({ traces, skippedCount, historyCursor, search, stream
 
   return (
     <Card id="events" aria-label="运行时调试追踪" className="animate-rise scroll-mt-6">
-      <SectionHeading
-        title="事件账本"
-        subtitle="按轮次聚合对话，按时间追溯后台事件"
-        icon={<List />}
-        tint="amber"
-        actions={
-          <>
-            <Field label="事件类型" htmlFor="trace-filter" className="w-56">
-              <Select id="trace-filter" value={kindFilter} onChange={(event) => setKindFilter(event.target.value)}>
-                {KIND_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <span className="self-end pb-2 font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-              {visible.length} / {traces.length} 条{skippedCount ? ` · 已跳过 ${skippedCount} 条` : ''}
-            </span>
-          </>
-        }
-      />
-      <CardBody className="flex flex-col gap-5">
-        <form onSubmit={onSubmit} className="flex flex-wrap items-end gap-3" aria-label="历史事件检索">
-          <div className="pb-2">
-            <Toggle checked={currentStreamOnly} onChange={setCurrentStreamOnly} label="当前会话" />
-          </div>
-          <Field label="轮次" htmlFor="event-turn-id" className="w-24">
-            <Input
-              id="event-turn-id"
-              className="font-mono"
-              type="number"
-              min={1}
-              placeholder="全部"
-              value={turnIdInput}
-              onChange={(event) => setTurnIdInput(event.target.value)}
-            />
-          </Field>
-          <Field label="类型" htmlFor="event-kinds" className="w-56">
-            <Input
-              id="event-kinds"
-              className="font-mono"
-              type="text"
-              placeholder="请求模型、模型输出完成"
-              value={kindsInput}
-              onChange={(event) => setKindsInput(event.target.value)}
-            />
-          </Field>
-          <Field label="开始" htmlFor="event-since" className="w-48">
-            <Input
-              id="event-since"
-              type="datetime-local"
-              value={sinceInput}
-              onChange={(event) => setSinceInput(event.target.value)}
-            />
-          </Field>
-          <Field label="结束" htmlFor="event-until" className="w-48">
-            <Input
-              id="event-until"
-              type="datetime-local"
-              value={untilInput}
-              onChange={(event) => setUntilInput(event.target.value)}
-            />
-          </Field>
-          <Button type="submit" disabled={searching}>检索历史</Button>
+      <CardBody className="flex flex-col gap-4 px-4 pt-4 sm:px-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            aria-label="事件类型"
+            className="w-36"
+            value={kindFilter}
+            onChange={(event) => {
+              setKindFilter(event.target.value)
+              setExpandedTurnId(null)
+            }}
+          >
+            {KIND_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+          <span className="text-xs text-muted-foreground">
+            {visible.filter((entry) => kindFilter === 'all' || kindFilter === entry.kind).length} 个事件
+            {!history && skippedCount ? ` · 跳过 ${skippedCount} 条` : ''}
+          </span>
           <Button
             variant="secondary"
-            disabled={searching || historyCursor === null}
-            onClick={() => void runSearch(true)}
+            className="ml-auto"
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen(!filtersOpen)}
           >
-            更早事件
+            <History className="size-4" />
+            历史查询
           </Button>
-          <span aria-live="polite" className="pb-2 text-xs text-muted-foreground">
-            {searchStatus}
-          </span>
-        </form>
-
-        <div className="flex flex-col gap-2.5">
-          <h3 className="text-[13px] font-semibold text-muted-foreground">对话轮次</h3>
-          {turnGroups.length ? (
-            turnGroups.map(([turnId, entries]) => (
-              <TurnCard
-                key={turnId}
-                turnId={turnId}
-                entries={entries}
-                expanded={expandedTurnId === turnId}
-                onShowTurn={showTurn}
-                onCollapse={collapseTurn}
+        </div>
+        {filtersOpen && (
+          <form
+            onSubmit={onSubmit}
+            className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-muted/40 p-3"
+            aria-label="历史事件检索"
+          >
+            <div className="pb-2">
+              <Toggle checked={currentStreamOnly} onChange={setCurrentStreamOnly} label="当前会话" />
+            </div>
+            <Field label="处理 ID" htmlFor="event-turn-id" className="w-24">
+              <Input
+                id="event-turn-id"
+                className="font-mono"
+                type="number"
+                min={1}
+                placeholder="全部"
+                value={turnIdInput}
+                onChange={(event) => setTurnIdInput(event.target.value)}
               />
-            ))
-          ) : (
-            <Empty>当前筛选条件下没有对话轮次。</Empty>
+            </Field>
+            <Field label="类型" htmlFor="event-kinds" className="w-56">
+              <Input
+                id="event-kinds"
+                className="font-mono"
+                type="text"
+                placeholder="请求模型、模型输出完成"
+                value={kindsInput}
+                onChange={(event) => setKindsInput(event.target.value)}
+              />
+            </Field>
+            <Field label="开始" htmlFor="event-since" className="w-48">
+              <Input
+                id="event-since"
+                type="datetime-local"
+                value={sinceInput}
+                onChange={(event) => setSinceInput(event.target.value)}
+              />
+            </Field>
+            <Field label="结束" htmlFor="event-until" className="w-48">
+              <Input
+                id="event-until"
+                type="datetime-local"
+                value={untilInput}
+                onChange={(event) => setUntilInput(event.target.value)}
+              />
+            </Field>
+            <Button type="submit" disabled={searching || (currentStreamOnly && !streamId)}>
+              查询
+            </Button>
+          </form>
+        )}
+        {(history || status || searching) && (
+          <div
+            aria-live="polite"
+            className="flex flex-wrap items-center gap-2 rounded-lg bg-primary-soft px-3 py-2 text-xs"
+          >
+            <span>
+              {history && (allStreams ? '全部会话 · ' : '当前会话 · ')}
+              {searching ? '查询中…' : status}
+            </span>
+            {history && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={searching}
+                onClick={() => {
+                  resume()
+                  setFiltersOpen(false)
+                  setExpandedTurnId(null)
+                  setTurnLimit(30)
+                }}
+              >
+                返回实时
+              </Button>
+            )}
+            {historyCursor !== null && (
+              <Button size="sm" disabled={searching} onClick={() => runSearch(true)}>
+                更早事件
+              </Button>
+            )}
+          </div>
+        )}
+        <div className="flex flex-col gap-3">
+          <h3 className="text-[13px] font-semibold text-muted-foreground">
+            {history ? '查询结果' : '当前记录'} · {turnGroups.length} 个处理批次{summary && ` · ${summary}`}
+          </h3>
+          <p className="text-xs text-subtle-foreground">
+            仅统计已加载的记录。多条消息可合并处理，ID 由所有会话共用。
+            {history && '筛选或分页可能只包含部分事件，缺少结束记录时结果未知。'}
+          </p>
+          <SegmentedTabs label="记录视图" value={view} onChange={setView} tabs={[
+            {value: 'process',label:'处理过程'}, {value:'summary',label:'对话摘要'},
+            {value:'background',label:`后台事件 ${backgroundEntries.length}`},
+          ]} />
+          {view === 'process' && current && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Select aria-label="选择处理批次" className="min-w-0 flex-1" value={current.key} onChange={(event) => showTurn(event.target.value)}>
+                {turnGroups.map((group) => {
+                  const first = group.entries[0]
+                  const input = group.entries.find((event) => event.kind === 'user_input')
+                  return <option key={group.key} value={group.key}>
+                    {dateTime(first?.at)} · ID {group.turnId} · {input ? text(input.text).slice(0, 38) : traceKindLabel(first?.kind ?? '')}
+                  </option>
+                })}
+              </Select>
+              <Button size="sm" variant="secondary" disabled={selectedIndex + 1 >= turnGroups.length} onClick={() => showTurn(turnGroups[selectedIndex+1]!.key)}>上一批</Button>
+              <Button size="sm" variant="secondary" disabled={selectedIndex < 1} onClick={() => showTurn(turnGroups[selectedIndex-1]!.key)}>下一批</Button>
+              <Button size="sm" variant="ghost" aria-pressed={!expandedTurnId} onClick={() => setExpandedTurnId(expandedTurnId ? null : current.key)}>{expandedTurnId ? '回到最新' : '固定此批'}</Button>
+            </div>
           )}
+          {view !== 'background' && (turnGroups.length ? (
+            timeline
+              .map(({ key, turnId, entries }) => (
+                <TurnDetails
+                  key={key}
+                  groupKey={key}
+                  turnId={turnId}
+                  entries={entries}
+                  expanded={view === 'process'}
+                  onShowTurn={showTurn}
+                />
+              ))
+          ) : (
+            <Empty>
+              {history || kindFilter !== 'all' ? '没有匹配的对话' : '暂无实时对话，可通过历史查询查看早前的记录。'}
+            </Empty>
+          ))}
         </div>
 
-        <div className="flex flex-col gap-2.5">
-          <h3 className="text-[13px] font-semibold text-muted-foreground">后台事件</h3>
+        {view === 'summary' && turnGroups.length > turnLimit && (
+          <Button variant="secondary" onClick={() => setTurnLimit(turnLimit + 30)}>
+            显示更多对话
+          </Button>
+        )}
+        {(view === 'background' || !turnGroups.length) && <section aria-label="后台事件">
           {backgroundEntries.length ? (
-            <div className="flex max-h-[26rem] flex-col gap-1 overflow-y-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs">
+            <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs">
               {backgroundEntries.map((entry, index) => (
                 <BackgroundRow key={`${entry.seq ?? `live-${entry.at}-${index}`}`} entry={entry} />
               ))}
@@ -693,7 +793,7 @@ export function TracePanel({ traces, skippedCount, historyCursor, search, stream
           ) : (
             <Empty>当前筛选条件下没有后台事件。</Empty>
           )}
-        </div>
+        </section>}
       </CardBody>
     </Card>
   )

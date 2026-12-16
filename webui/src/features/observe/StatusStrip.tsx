@@ -1,5 +1,5 @@
 /**
- * 关键状态摘要：当前状态、今日预算、视觉响应、会话人物四项。
+ * 关键状态摘要：当前状态、主动发言额度、视觉响应、会话成员四项。
  *
  * 渲染在会话观察页右侧「她现在」检查栏的最上方：第一项（当前状态）放大成
  * 抬头，其余三项为「名称 · 值 · 补充说明」的紧凑行。数据从观察快照实时计算；
@@ -48,21 +48,21 @@ function buildItems(payload: ObservabilityPayload): StatusItem[] {
       tintClass: 'bg-tint-coral/10 text-tint-coral',
     },
     {
-      label: '今日预算',
+      label: '主动发言额度',
       value: `${used} / ${used + remaining}`,
-      detail: `剩余 ${remaining} · 攒满还需 ${fixed(impulse.minutesToFull)} 分钟`,
+      detail: `剩余 ${remaining} · 距恢复上限 ${fixed(impulse.minutesToFull)} 分钟`,
       icon: <Zap />,
       tintClass: 'bg-tint-amber/10 text-tint-amber',
     },
     {
       label: '视觉响应',
-      value: `${fixed(vision.looks)} 看 / ${fixed(vision.spoke)} 说`,
+      value: `${fixed(vision.looks)} 次观察 / ${fixed(vision.spoke)} 次发言`,
       detail: `视觉${vision.enabled === true ? '已开启' : '未开启'} · 静默 ${displayValue(record(payload.sensing).silent)}`,
       icon: <Eye />,
       tintClass: 'bg-tint-olive/10 text-tint-olive',
     },
     {
-      label: '会话人物',
+      label: '会话成员',
       value: `${participants.length} 人`,
       detail: participants.length
         ? participants

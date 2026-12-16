@@ -71,7 +71,7 @@ export function useStreams(): { streams: ObservabilityStream[]; error: string } 
       .then((payload) => {
         if (cancelled) return
         if (!payload.streams.length) {
-          setError('后端没有可观察的 stream')
+          setError('暂无会话，收到消息后请重新打开此页。')
           return
         }
         setStreams(payload.streams)
@@ -81,7 +81,7 @@ export function useStreams(): { streams: ObservabilityStream[]; error: string } 
         if (err instanceof UnauthorizedError) {
           handleUnauthorized(err)
         } else {
-          setError(`stream 列表请求失败：${err instanceof Error ? err.message : String(err)}`)
+          setError(`无法读取会话列表：${err instanceof Error ? err.message : String(err)}`)
         }
       })
     return () => {
@@ -122,25 +122,35 @@ export function useSnapshot(streamId: string, autoRefresh: boolean): SnapshotSta
   // 手动刷新与定时器共用同一份读取逻辑，用 ref 保证定时器内始终调用最新闭包。
   const refreshRef = useRef<() => void>(() => {})
 
+  // 切换会话后，旧请求即使晚到也不能覆盖新会话的数据。
+  const requestId = useRef(0)
+  const pending = useRef(false)
   const fetchSnapshot = useCallback(async () => {
-    if (!streamId) return
+    if (!streamId || pending.current) return
+    pending.current = true
+    const id = ++requestId.current
     setRefreshing(true)
     try {
       const snapshot = await apiFetch<ObservabilityPayload>(
         `/observability?streamId=${encodeURIComponent(streamId)}`,
       )
+      if (id !== requestId.current) return
       setPayload(snapshot)
       setError('')
       const fetched = new Date()
       setFetchedLabel(`读取于 ${dateTime(fetched.getTime())}`)
     } catch (err) {
+      if (id !== requestId.current) return
       if (err instanceof UnauthorizedError) {
         handleUnauthorized(err)
       } else {
-        setError(`读不到内部状态：${err instanceof Error ? err.message : String(err)}`)
+        setError(`无法读取会话状态：${err instanceof Error ? err.message : String(err)}`)
       }
     } finally {
-      setRefreshing(false)
+      if (id === requestId.current) {
+        pending.current = false
+        setRefreshing(false)
+      }
     }
   }, [streamId, handleUnauthorized])
 
@@ -149,7 +159,14 @@ export function useSnapshot(streamId: string, autoRefresh: boolean): SnapshotSta
   }, [fetchSnapshot])
 
   useEffect(() => {
+    setPayload(null)
+    setFetchedLabel('')
+    setError('')
     void fetchSnapshot()
+    return () => {
+      requestId.current++
+      pending.current = false
+    }
   }, [fetchSnapshot])
 
   useEffect(() => {
