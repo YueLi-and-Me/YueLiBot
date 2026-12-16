@@ -10,7 +10,7 @@ import pytest
 import tempfile
 
 from src.core.agent.prompt import build_system_prompt
-from src.core.config.loader import load_config, read_config, reset_config
+from src.core.config.loader import _annotate_change, load_config, read_config, reset_config
 from src.core.config.schema import CONFIG_VERSION, Config
 from src.core.services.chat import ChatService
 
@@ -337,3 +337,9 @@ def test_default_config_injects_no_relationship_wording(db):
         **chat._relationship_kwargs(),
     )
     assert "喊他" not in prompt
+
+
+def test_proactive_switch_is_annotated_as_restart_required() -> None:
+    """主动搭话总开关牵动 Electron 键鼠钩子，热重载时应提示重启；采样参数照常热重载。"""
+    assert _annotate_change('generation.proactive.enabled').endswith('（需要重启才生效）')
+    assert _annotate_change('generation.proactive.temperature') == 'generation.proactive.temperature'

@@ -509,6 +509,7 @@ RESTART_REQUIRED_PREFIXES: Tuple[str, ...] = (
     'generation.vision',          # 表情包审查与查找工具仍持有独立的采样参数
     'vector.enabled',             # VectorService 启动装配
     'memory_feedback',            # MemoryFeedbackService 启动装配；关闭时根本不建服务
+    'generation.proactive.enabled',  # 主动搭话能热重载，但 Electron 键鼠钩子只在启动和重启后端时同步
     'log',                        # 日志管道、快照与事件保留策略启动定型
     'desktop_pet',                # 桌面外壳子进程及其启动参数
     'telemetry',                  # 遥测服务启动装配
