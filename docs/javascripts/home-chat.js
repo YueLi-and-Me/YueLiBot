@@ -10,9 +10,10 @@
  */
 
 (function () {
-  // 群友消息之间、她的回复之前的间隔，单位秒。
-  var USER_GAP = 0.18;
-  var HER_GAP = 0.33;
+  // 根据上一条消息的长度留出阅读时间，月璃接话前再稍停一下。单位为秒。
+  var MIN_GAP = 1.0;
+  var MAX_GAP = 2.2;
+  var REPLY_PAUSE = 0.25;
 
   /**
    * 给页面上的群聊卡片挂上出场动画。
@@ -40,8 +41,15 @@
 
     chats.forEach(function (chat) {
       var delay = 0;
-      chat.querySelectorAll(".yl-msg ~ .yl-msg").forEach(function (msg) {
-        delay += msg.classList.contains("yl-msg--her") ? HER_GAP : USER_GAP;
+      var messages = chat.querySelectorAll(".yl-msg");
+      messages.forEach(function (msg, index) {
+        if (index === 0) return;
+        var previous = messages[index - 1];
+        var length = previous.querySelector(".yl-msg__text").textContent.trim().length;
+        delay += Math.min(MAX_GAP, Math.max(MIN_GAP, length * 0.09));
+        if (msg.classList.contains("yl-msg--her") && !previous.classList.contains("yl-msg--her")) {
+          delay += REPLY_PAUSE;
+        }
         msg.style.setProperty("--yl-delay", delay.toFixed(2) + "s");
       });
       chat.classList.add("yl-anim");

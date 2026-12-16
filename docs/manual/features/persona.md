@@ -65,9 +65,8 @@
 - `tone_probability` 与 `tone_variants`：每次开口前按概率从候选中独立抽取至多一条
   临时语调，普通回复与主动搭话都适用；未命中时使用常规说话方式，不沿用上次结果。
   同次回复拆出的多个气泡共用本次语调。新装配置预填三条候选、概率 0.1；缺键时概率按 0 处理。
-- `regex_rules`：正则规则。群聊消息命中时就进入是否回复的决策，不要求对她说；她决定回应那条消息后，
-  才按冷却抽选一种接法放进写正文的提示词，反应提示不进入决策层。写法见 [Bot 与人格配置](../configuration/bot.md)。
-- 新装配置按月璃本人的设定预填 `personality`、`birthday`、`reply_style`、`engage_style`、临时语调与一条示例正则规则；
+- `regex_rules`：群聊里匹配特定句式。每条规则可设置回应方式、概率和冷却时间。具体接法只在生成回复时使用，详见[正则回复规则](regex.md)。
+- 新装配置按月璃本人的设定预填 `personality`、`birthday`、`reply_style`、`engage_style`、临时语调与两条示例正则规则；
   对主人的称呼与关系不预填。
 - `bot` 段的 `user_nickname` 与 `relationship` 仅对主人注入，群聊中不可见。
 
