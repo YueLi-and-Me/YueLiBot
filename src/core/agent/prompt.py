@@ -867,8 +867,7 @@ def render_action_protocol(
         '\n# reply（回复）\n'
         '<decision action="reply" mind="他在问我有没有看到，是在跟我说，回一句让他接着讲" '
         f'targets="{str(ids[0])}" reasons="direct_question" length="brief"/>\n'
-        '<say emotion="normal">嗯嗯，我看到了。</say>'
-        '<say emotion="smile">你继续说。</say>\n'
+        '<say emotion="normal">看到了，你接着说</say>\n'
     ) if 'reply' in actions and ids else ''
     silent_example = (
         '\n# silent（不回复）\n'
@@ -1005,7 +1004,7 @@ def _render_replyer_materials(materials: Sequence[Tuple[str, str, str]]) -> str:
 
 
 def _replyer_length_rule(length: str | None) -> str:
-    """把决策层选定的篇幅转换成给回复生成模型的具体要求。
+    """向回复生成模型标明决策层选定的篇幅。
 
     篇幅由决策层判定，此处仅向回复生成模型转达结论：两级各判一次会使
     短回复口径失效。
@@ -1014,13 +1013,8 @@ def _replyer_length_rule(length: str | None) -> str:
     :return: 写入模板 ``length_rule`` 占位符的篇幅要求文本。
     副作用：无。
     """
-    if length == 'long':
-        return (
-            '篇幅：把话说完整即可，不要写长，整轮不超过八九十个字。'
-        )
-    return (
-        '篇幅：简短回复。允许句子残缺、省略主语、倒装，整轮合计二三十个字即可。'
-    )
+    # 具体写法由可配置的 chat.length 模板提供，协议只传递选定的篇幅。
+    return '本轮完整回应。' if length == 'long' else '本轮简短回复。'
 
 
 def _speak_protocol_rule(actions: FrozenSet[str]) -> str:

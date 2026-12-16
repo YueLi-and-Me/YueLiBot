@@ -215,15 +215,15 @@ def test_r1_cognitive_observation_matches_original_text(final_round: bool, long:
     assert _observation_messages(steps, final_round=final_round, flattened=True) == [{'role': 'user', 'content': expected}]
 
 
-# 摘要包含回复协议里那一行本轮心理活动（mind 固定为「测试想法」）；去掉这一行后
-# 与加入心理活动之前的字节一致。
+# 固定无外部资料时的完整协议（mind 为「测试想法」），覆盖篇幅和表情包开关。
 @pytest.mark.parametrize(('length', 'emoji', 'digest'), [
-    (None, False, '5f70e5e9700a836e72e3aa7e533bc723aa2415fa6367ee988e0e67248ef66f8d'),
-    ('brief', False, '5f70e5e9700a836e72e3aa7e533bc723aa2415fa6367ee988e0e67248ef66f8d'),
-    ('brief', True, '9c7fdcf44c67092a6b96076bcd7433766ccb5151b74d145b215451bfd9122ab1'),
-    ('long', False, '468942f56cc294bb21f17d324056cf297a2aed299a35937426c25a91d465aae5'),
-    ('long', True, 'b71efa4c06324389da7c8d2411c3aaea63395d1c289d1e7c8b560d30a3630432'),
+    (None, False, '2709002eec5a2587d6a85d9e69a70f3567fe0bad3ee4aad5708c67a8ab48ad1c'),
+    ('brief', False, '2709002eec5a2587d6a85d9e69a70f3567fe0bad3ee4aad5708c67a8ab48ad1c'),
+    ('brief', True, '7e6d929564b4cda316eb656d8324857133009a1dc67ee291eb36f4b6a4d0a149'),
+    ('long', False, '7898b652ac95ba975603a5c5bc3f770ba4a13d0ef7e312fda29adf4b97e0a246'),
+    ('long', True, 'd3b1988ee9f4a3f6c662ec8af52629a87618993d122c7d29a6ac66936d1a26b2'),
 ])
 def test_r2_no_materials_protocol_matches_original_bytes(length, emoji, digest) -> None:
     rendered = render_replyer_protocol('接着回应', length, emoji_enabled=emoji, mind='测试想法')
+    assert '本轮发言前你查过下面这些资料' not in rendered
     assert sha256(rendered.encode()).hexdigest() == digest

@@ -320,10 +320,13 @@ def test_replyer_protocol_does_not_double_the_full_stop() -> None:
 def test_tool_protocol_carries_mind_and_addressee_rules() -> None:
     text = render_tool_protocol([(101, '凌白: 因为')], False)
 
-    assert '选定最终动作时都要填 mind，写这一轮你心里的想法；查询记忆、人物、知识和使用其他工具时不填：' in text
+    assert '选定最终动作时都要填 mind，查询记忆、人物、知识和使用其他工具时不填：' in text
     assert '聊天记录里以 [我·心里] 开头的行是你当时的想法' in text
     assert '判断一条消息是在对谁说：' in text
-    assert '4. 判断不了是不是对你说的时，选择沉默' in text
+    assert '若本轮允许沉默就选择沉默' in text
+    assert '同名不合并，同一账号改名后仍是原来的人' in text
+    assert '情绪或动机没有明说就不要断言' in text
+    assert '同名时用本轮角色区分' in text
 
 
 def test_selectable_notes_are_appended_after_truncation() -> None:

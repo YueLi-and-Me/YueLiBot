@@ -338,9 +338,10 @@ def test_reply_length_template_mapping_has_single_declaration() -> None:
         # 模板指纹随「不再注入关系深度」再更新一次：chat.system.md 删除 {{persona}}
         # 占位符，模板字节改变所以 promptHash 变化；该块原本在空注入时不渲染任何字符，
         # 三个正文哈希仍保持原值。
-        (None, '7b3b2c0d38bb897102145bb2cad33d39b7602fa167099a3fc9850689c3942ec2', 'f45fad4a'),
-        ('brief', 'b6c6e59e68cb4599d78385f3eaea49dba4a4f84309c781c82d93352e185fddf8', '16bef62a'),
-        ('long', 'f974875ebf5645112c1db96e2773b026211ed990c503e764eb24a6487df76d11', '81660f7e'),
+        # 本次同步更新事实纪律与篇幅模板，固定三种模式的完整渲染文本和模板指纹。
+        (None, '80c655ff95112405cbfc8247bfbe55fd0e34fe02dac5c363d32e7b5490946112', '70675315'),
+        ('brief', 'a82ca362f87edba4c65afce4180dd48162b1de5bb448784eb91f9965994667c7', '0bc07d83'),
+        ('long', '18f83c3d74c2f6fe1094d5d93c66dccd226fceb9374240cc647333cdd5195c3b', '1afff5ed'),
     ),
 )
 def test_k_cleanup_keeps_prompt_text_and_hash_identical(
@@ -416,8 +417,7 @@ def test_reply_length_is_injected_as_natural_language() -> None:
     )
 
     instruction = (
-        '简短回复：允许句子残缺、奇怪表达、倒装和省略，符合口语和省力回复习惯。\n'
-        '整轮合计二三十个字即可，不要自行展开成完整段落。'
+        '简短回复。通常一句就够，意思说清就停，不必刻意省字或拆句。'
     )
     assert instruction in prompt
     assert render_params['chat.system']['length'] == (
@@ -452,8 +452,7 @@ def test_reply_length_block_keeps_heading_and_position() -> None:
     assert (
         '# 说话风格\n自然回复\n\n'
         '# 这一轮的篇幅\n'
-        '简短回复：允许句子残缺、奇怪表达、倒装和省略，符合口语和省力回复习惯。\n'
-        '整轮合计二三十个字即可，不要自行展开成完整段落。\n\n'
+        '简短回复。通常一句就够，意思说清就停，不必刻意省字或拆句。\n\n'
         '# 事实纪律'
     ) in prompt
 

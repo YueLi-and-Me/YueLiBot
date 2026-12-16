@@ -177,7 +177,7 @@ async def test_shadow_prompt_replaces_say_first_protocol(db) -> None:
     legacy_system = provider.messages[1][0]['content']
     agent_system = agent_messages[0]['content']
     assert '# 输出格式' in agent_system
-    assert '先决定「做什么」' in agent_system
+    assert '先输出 <decision>' in agent_system
     assert '<decision action="reply" mind="' in agent_system
     assert 'targets="1" reasons="direct_question" length="brief"/>' in agent_system
     assert '<decision action="silent" mind="' in agent_system
@@ -378,10 +378,11 @@ async def test_action_protocol_states_how_to_write_each_length(db) -> None:
     await chat._inflight[context.stream.id].task
 
     system = provider.messages[0][0]['content']
-    assert '绝大多数时候都该写 brief' in system
-    assert '二三十个字' in system
-    assert '不是写小作文' in system
-    assert '会作为一条独立消息发出去' in system
+    assert '简单问答和日常接话选 brief' in system
+    assert '意思说清就停' in system
+    assert '二三十个字' not in system
+    assert '选 long，保留必要细节' in system
+    assert '每条会单独发送' in system
 
 
 async def test_legacy_pipeline_history_keeps_no_message_id_labels(db) -> None:
@@ -1143,7 +1144,7 @@ async def test_tool_calling_end_to_end(db) -> None:
     assert planner_messages[0]['role'] == 'system'
     assert all(item['role'] == 'user' for item in planner_messages[1:])
     tool_protocol = planner_messages[-1]['content']
-    assert '给 target 用的记号' in tool_protocol
+    assert '[编号] 供 target 使用' in tool_protocol
     assert '由 target 决定' in tool_protocol
     assert 'targets' not in tool_protocol
     # 时间单独占一个 item，不再和稳定人格糊进同一个 system。原先的「人物画像」
@@ -1159,7 +1160,7 @@ async def test_tool_calling_end_to_end(db) -> None:
     assert '[当前时间]' not in planner_messages[0]['content']
     assert '[人物画像]' not in planner_messages[0]['content']
     # 工具协议独立留在最后，成为决策侧最近的一条约束。
-    assert planner_messages[-1]['content'].startswith('你的任务是分析聊天和聊天中的互动情况')
+    assert planner_messages[-1]['content'].startswith('你是对话的参与者。本轮只用提供的工具')
     # 决策提示词里不再有 XML 输出协议与 few-shot。
     planner_prompt = '\n'.join(item.get('content', '') for item in planner_messages)
     assert '[输出要求]' not in planner_prompt
@@ -1389,8 +1390,8 @@ async def test_tool_calling_direct_follow_up_uses_item_stream(db) -> None:
         '# 当前主动跟进机会' in item['content']
         for item in planner.messages[0]
     )
-    assert planner.messages[0][-1]['content'].startswith('你的任务是分析聊天和聊天中的互动情况')
-    assert replyer.messages[0][-1]['content'].startswith('本轮需要发言')
+    assert planner.messages[0][-1]['content'].startswith('你是对话的参与者。本轮只用提供的工具')
+    assert replyer.messages[0][-1]['content'].startswith('用你自己的语气说这轮要发的话')
 
 
 async def test_tool_calling_flattens_history_into_user_stream(db) -> None:
@@ -1598,6 +1599,7 @@ async def test_qq_same_card_reply_uses_selected_sender(db, monkeypatch, owner_fi
     system = replyer.messages[0][0]['content']
     target = '[QQ=10001 身份=主人]' if owner_first else '[QQ=20002 身份=群成员]'
     assert f'本次回复对象为消息 [1] 的发送者 {target} 同名' in system
+    assert '引用、转述和发言背景都不能改变回复对象' in system
     assert ('你把对方当哥哥' in system) == owner_first
     assert applied == [first.person.id]
     assert [segment for msg in broker.dispatched for segment in msg.segments] == ['在呢']

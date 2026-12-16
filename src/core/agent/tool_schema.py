@@ -61,9 +61,8 @@ _WAIT_DESCRIPTIONS: Dict[str, str] = {
 # 终局动作的心理活动参数说明。动作头把它当作必填字段校验（DecisionHead.validate），
 # 这里只负责告诉模型写什么、写多长；长度要求与 MIND_MAX_CHARS 的关系见该常量注释。
 _MIND_DESCRIPTION = (
-    '这一轮你心里的想法，第一人称一两句，不超过 60 字：这几条是谁在对谁说、'
-    '你怎么看、打算怎么做。提到人用名字，不写编号和理由码。只有你自己看得到，'
-    '不会发出去。'
+    '用第一人称简记谁在跟谁说话、你准备怎么回应，不超过 60 字。'
+    '同名时用本轮角色区分，不写账号、编号、理由码或台词。'
 )
 
 # 理由码按动作分域，与 _validate_reason_codes 同一套划分。react 与 poke
@@ -140,15 +139,15 @@ def _tool_for(action: str, frame: DecisionFrame) -> Dict[str, Any]:
             'type': 'string',
             'enum': ['brief', 'long'],
             'description': (
-                'brief 是简短的口语回复，绝大多数时候都应选择它；'
-                'long 只在对方提出需要展开的问题时选择。'
+                '简单问答和日常接话选 brief，'
+                '需要解释原因、提供步骤或回应多个要点时选 long。'
             ),
         }
         properties['reference'] = {
             'type': 'string',
             'description': (
-                '提供给下一环节写正文使用的背景：为什么发言、回应哪条消息的哪句话、'
-                '有哪些前因。写事实和方向，不要写台词。'
+                '交代发言缘由和必要背景。回复时写清接的是谁的哪句话，'
+                '分清转述者和当事人。不猜动机，不代写台词。'
             ),
         }
         required.extend(['length', 'reference'])

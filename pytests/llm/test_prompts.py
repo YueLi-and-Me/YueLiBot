@@ -146,6 +146,28 @@ def test_every_chat_template_is_free_of_memory_rule() -> None:
         assert '<memory' not in get_prompt(name).text, name
 
 
+def test_replyer_respects_context_without_imposing_a_catchphrase() -> None:
+    """两档篇幅都应保留已选目标，背景和情绪只辅助表达。"""
+    for length, description in (('brief', '简短回复'), ('long', '完整回应')):
+        prompt = render_replyer_protocol('对方也许在开玩笑', length, mind='有人转述了朋友的近况')
+        assert f'本轮{description}。' in prompt
+        assert '回应那条消息的发送者' in prompt
+        assert '背景里的推测不能当作事实' in prompt
+        assert '一句能说清就用一条 <say>' in prompt
+        assert '最多 3 条' in prompt
+        assert '奇怪表达' not in prompt and '二三十个字' not in prompt
+
+
+def test_personal_memory_is_scoped_without_blocking_general_knowledge() -> None:
+    """记忆属于当事人，个人设定与一般知识不应受同一条事实限制。"""
+    prompt = _build_prompt()
+    assert TEST_PERSONALITY in prompt and TEST_REPLY_STYLE in prompt
+    assert '群里不透露私聊和其他群的细节' in prompt
+    assert '以这次明确的说法为准' in prompt
+    assert '一般知识可以直接回答' in prompt
+    assert '不必反复报状态' in prompt
+
+
 def test_jargon_prompts_define_unambiguous_json_contracts() -> None:
     """黑话提示词必须阻止本次真机出现的裸双引号和互斥字段并存。"""
 
@@ -391,8 +413,8 @@ def test_tone_variation_is_occasional_not_every_turn() -> None:
 def test_proactive_prompt_shows_how_to_open_not_only_what_to_avoid() -> None:
     prompt = build_proactive_prompt('基础人设', '他已经写了一阵代码。')
 
-    assert '大概是这种起头方式' in prompt
-    assert '也可以从你自己那边起头' in prompt
+    assert '可以接着眼前的事情说' in prompt
+    assert '也可以从自己最近在意的事聊起' in prompt
 
 
 def test_summary_agent_keeps_a_specific_anchor_for_later_recall() -> None:

@@ -128,7 +128,7 @@ async def test_only_repeated_say_is_dropped(harness) -> None:
 
 def test_rendered_replyer_contains_whole_sentence_rule() -> None:
     prompt = render_replyer_protocol('回应紧接着的新消息', 'brief', mind='测试想法')
-    assert '不要重复自己最近说过的话，同样的意思必须换一种说法' in prompt
+    assert '别换个说法再讲一遍旧反应' in prompt
     assert '整句复述' in prompt
     assert '句式或口头禅' in prompt
 

@@ -159,7 +159,8 @@ def test_v1_empty_personality_keeps_fixed_rules() -> None:
         reply_style='',
     )
 
-    assert '具体的名称（游戏名、软件名、文件名、数字）' in prompt
+    assert '个人经历、共同往事和约定要有对应的记录' in prompt
+    assert '没看到的屏幕、没读到的内容或没做过的事' in prompt
     assert '不要自称助手、模型或 AI' in prompt
 
 

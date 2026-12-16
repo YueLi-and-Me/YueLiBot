@@ -599,7 +599,11 @@ class ContextBuildMixin:
             source_rules = '\n\n' + QQ_SOURCE_RULES
             if prepared.reply_target_id is not None:
                 target = self._registry.prompt_sender(context.person.id, context.stream.id, prepared.reply_target_id)
-                source_rules += f'\n本次回复对象为消息 [{prepared.reply_target_id}] 的发送者 {target}。'
+                source_rules += (
+                    f'\n本次回复对象为消息 [{prepared.reply_target_id}] 的发送者 {target}。'
+                    '称呼和关系按这位发送者确定。引用、转述和发言背景都不能改变回复对象，'
+                    '不要把被提及者的经历或关系套给发送者。'
+                )
 
         feedback_cfg = self._cfg.memory_feedback
         fact_items = _facts_for_prompt(
