@@ -126,6 +126,18 @@ def test_rate_limited_group_is_dropped() -> None:
     assert result.reason_codes == ('rate_limited',)
 
 
+def test_zero_window_limit_means_unlimited() -> None:
+    """窗口上限为 0 表示不限制：回复再多也不因频率被丢弃。"""
+    result = decide_disposition(_request(
+        replies_in_window=50,
+        max_replies_in_window=0,
+        is_clear_question=True,
+    ))
+
+    assert result.disposition == 'deliberate'
+    assert 'rate_limited' not in result.reason_codes
+
+
 def test_plain_group_chatter_is_attention_filtered() -> None:
     """无任何注意力信号的群聊噪声在批次成形前即被 DROP。"""
     result = decide_disposition(_request())
@@ -382,11 +394,11 @@ def test_gate_code_sets_are_disjoint() -> None:
 
 
 def test_gate_request_rejects_negative_window_counts() -> None:
-    """负回复数与零窗口上限会翻转频率比较，必须显式拒绝。"""
+    """负回复数与负窗口上限会翻转频率比较，必须显式拒绝。"""
     with pytest.raises(ValueError):
         _request(replies_in_window=-1)
     with pytest.raises(ValueError):
-        _request(max_replies_in_window=0)
+        _request(max_replies_in_window=-1)
     with pytest.raises(ValueError):
         _request(last_bot_reply_elapsed_ms=-1)
 

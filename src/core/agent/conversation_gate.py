@@ -114,6 +114,7 @@ class GateRequest:
     sleep_level: SleepLevel
     at_mention_must_reply: bool
     replies_in_window: int
+    # 窗口内自发参与的回复上限；0 表示不限制。
     max_replies_in_window: int
     is_self_message: bool = False
     # 本批是否包含「有人戳了 Bot」。它是明确指名的直接互动，但不作 FORCE：
@@ -149,15 +150,15 @@ class GateRequest:
     regex_rule_matched: bool = False
 
     def __post_init__(self) -> None:
-        """拒绝负计数、零窗口上限与负回复间隔，防止频率比较被错误输入翻转。"""
+        """拒绝负计数、负窗口上限与负回复间隔，防止频率比较被错误输入翻转。"""
         if self.sleep_level not in ('awake', 'drowsy', 'light', 'deep'):
             raise ValueError(f'未知睡眠档位：{self.sleep_level}')
         if self.replies_in_window < 0:
             raise ValueError('窗口内回复数不能为负')
         if self.pokes_in_window < 0:
             raise ValueError('窗口内戳一戳次数不能为负')
-        if self.max_replies_in_window < 1:
-            raise ValueError('窗口回复上限必须大于 0')
+        if self.max_replies_in_window < 0:
+            raise ValueError('窗口回复上限不能为负')
         if self.last_bot_reply_elapsed_ms is not None and self.last_bot_reply_elapsed_ms < 0:
             raise ValueError('距上一条 Bot 回复的毫秒数不能为负')
 
@@ -265,7 +266,11 @@ def decide_disposition(request: GateRequest) -> GateResult:
     # - 后果：直接点名类信号不再被上限压掉，但仍然只抬入 DELIBERATE——Bot 可以选
     #   沉默；自发参与（自然窗口 / 话题延续 / 必要性评分）继续受上限约束，
     #   频率边界没有放宽。
-    if not codes and request.replies_in_window >= request.max_replies_in_window:
+    if (
+        not codes
+        and request.max_replies_in_window > 0
+        and request.replies_in_window >= request.max_replies_in_window
+    ):
         return GateResult('drop', ('rate_limited',))
     if request.regex_rule_matched:
         codes.append('regex_rule_match')
