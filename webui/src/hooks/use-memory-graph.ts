@@ -5,7 +5,7 @@
  * 出发跑一次扩散预览）两个只读接口。整张图一次取完不分页：力导向布局需要
  * 全部边才能算出正确形状，分页拿到的半张图会收敛成一个错误的结构。
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { apiFetch, UnauthorizedError } from '@/lib/api'
 import { useAuth } from './use-auth'
@@ -107,7 +107,8 @@ export function useMemoryGraph(includeFrozen: boolean): MemoryGraphState {
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    const params = new URLSearchParams()
+    // 节点检索和逐层浏览只在已加载范围内进行，向服务端请求图接口允许的最大节点数。
+    const params = new URLSearchParams({limit:'1000'})
     if (includeFrozen) params.set('includeFrozen', 'true')
     const query = params.toString()
     apiFetch<{ nodes: MemoryNode[]; edges: MemoryEdge[]; stats: MemoryGraphStats }>(
@@ -172,27 +173,36 @@ export function useSpreadPreview(): SpreadPreviewState {
   const [error, setError] = useState('')
   const [seedNodeId, setSeedNodeId] = useState<number | null>(null)
 
+  // 选择下一层时，旧节点仍在途的预览不能覆盖当前节点的结果。
+  const generation = useRef(0)
   const clear = useCallback(() => {
+    generation.current++
+    setLoading(false)
     setHits([])
     setError('')
     setSeedNodeId(null)
   }, [])
 
   const run = useCallback((node: MemoryNode) => {
+    const current = ++generation.current
+    setError('')
+    setHits([])
     setLoading(true)
     setSeedNodeId(node.id)
     const params = new URLSearchParams({ kind: node.kind, refId: String(node.refId) })
     apiFetch<{ hits: SpreadHit[] }>(`/api/memory/spread?${params.toString()}`)
       .then((payload) => {
+        if (current !== generation.current) return
         setHits(payload.hits)
         setError('')
       })
       .catch((err: unknown) => {
+        if (current !== generation.current) return
         if (err instanceof UnauthorizedError) handleUnauthorized(err)
         else setError(`扩散预览失败：${err instanceof Error ? err.message : String(err)}`)
         setHits([])
       })
-      .finally(() => setLoading(false))
+      .finally(() => {if (current === generation.current) setLoading(false)})
   }, [handleUnauthorized])
 
   return { hits, loading, error, seedNodeId, run, clear }

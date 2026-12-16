@@ -1,17 +1,10 @@
 /**
- * 联想网络的力导向图渲染。
- *
- * 把 `memory_nodes` / `memory_edges` 画成一张可拖拽、可缩放的 SVG 图：节点颜色
- * 区分三层记忆，半径随度数增长，边的粗细表示存量强度、透明度表示衰减之后的
- * 实际强度——「这条边有多强」与「它多久没被用了」是两件事，用同一个通道表达
- * 就分不出「强而久未用」和「弱而刚用过」。
- *
- * 布局数值迭代在 `./force-layout` 里，本组件只负责驱动迭代、坐标换算与绘制。
- * 依赖 `@/hooks/use-memory-graph` 的数据类型，被 `./MemoryGraphPage` 使用。
+ * 联想网络星图。颜色区分记忆类型，大小表示直接关联数，亮度表示留存度。
+ * 小图用力导向布局，大图按关联分组。线宽表示存量强度，透明度表示衰减后的实际强度。
  */
+import { Maximize, Minus, Plus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
-import { cn } from '@/components/ui'
 import type { MemoryEdge, MemoryKind, MemoryNode } from '@/hooks/use-memory-graph'
 
 import {
@@ -27,11 +20,13 @@ import {
   type ViewBox,
 } from './force-layout'
 
-/** 三层记忆的取色，全部走主题变量，跟随亮暗色自动切换。 */
+import { overviewEdges, placeStars } from './star-layout'
+
+/** 深色画布与侧栏共用同一套记忆类型色。 */
 export const KIND_COLOR: Record<MemoryKind, string> = {
-  fact: 'var(--color-tint-coral)',
-  episode: 'var(--color-tint-amber)',
-  knowledge: 'var(--color-tint-olive)',
+  fact: '#ffbd75',
+  episode: '#66cfff',
+  knowledge: '#bc9aff',
 }
 
 /** 三层记忆的中文名，图例与详情面板共用。 */
@@ -42,11 +37,10 @@ export const KIND_LABEL: Record<MemoryKind, string> = {
 }
 
 /** 节点标签的字符数上限，超出以省略号截断。 */
-const LABEL_MAX_CHARS = 12
-/** 超过这个节点数就不再默认画标签，只在聚焦时显示，否则文字会糊成一片。 */
-const LABEL_NODE_LIMIT = 60
+const LABEL_MAX_CHARS = 8
+const FORCE_LIMIT = 90
 /** 视口留白（像素），需容纳最大节点半径与标签高度。 */
-const VIEW_PADDING = 74
+const VIEW_PADDING = 96
 /** 缩放的上下限，相对自动适配后的视口。 */
 const ZOOM_MIN = 0.35
 const ZOOM_MAX = 4
@@ -58,6 +52,9 @@ const CLICK_SLOP = 4
 interface AssociationGraphProps {
   nodes: MemoryNode[]
   edges: MemoryEdge[]
+  /** 大图默认精简连线，聚焦节点时显示它的所有直接关联。 */
+  simplify: boolean
+  showLabels: boolean
   /** 当前选中的节点 ID；`null` 表示未选中。 */
   selectedId: number | null
   /** 点击节点的回调。 */
@@ -88,8 +85,29 @@ function shortLabel(text: string): string {
  * 压成看不见的小点。
  */
 function nodeRadius(degree: number): number {
-  return 7 + 3.2 * Math.sqrt(degree)
+  return Math.min(6.4, 1.65 + 0.61 * Math.sqrt(degree))
 }
+
+/** 背景星尘与交互节点分层，拖拽时无需重绘。 */
+const STAR_FIELD = (
+  <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
+    <defs>
+      <pattern id="sky-dust" width="439" height="379" patternUnits="userSpaceOnUse">
+        {Array.from({ length: 230 }, (_, i) => (
+          <circle
+            key={i}
+            cx={(i * 171.7 + i * i * 3.21) % 439}
+            cy={(i * i * 14.3 + 31.1 * i) % 379}
+            r={i % 23 === 0 ? 1 : 0.52}
+            fill="#b6d9ff"
+            opacity={0.17 + (i % 9) * 0.045}
+          />
+        ))}
+      </pattern>
+    </defs>
+    <rect width="100%" height="100%" fill="url(#sky-dust)" />
+  </svg>
+)
 
 /**
  * 渲染联想网络图。
@@ -101,6 +119,8 @@ export function AssociationGraph({
   nodes,
   edges,
   selectedId,
+  simplify,
+  showLabels,
   onSelect,
   spreadIds,
   seedId,
@@ -111,12 +131,28 @@ export function AssociationGraph({
   /** 跨数据刷新保留的坐标：切换「包含已冻结的边」时图不该整个跳一次。 */
   const positionsRef = useRef(new Map<number, { x: number; y: number }>())
   const rafRef = useRef(0)
-  const dragRef = useRef<{ id: number; moved: number } | null>(null)
+  const dragRef = useRef<{ id: number; moved: number; x: number; y: number } | null>(null)
   const panRef = useRef<{ x: number; y: number; viewX: number; viewY: number } | null>(null)
   const [, repaint] = useReducer((count: number) => count + 1, 0)
   const [viewBox, setViewBox] = useState<ViewBox>({ x: -200, y: -150, width: 400, height: 300 })
   /** 自动适配得到的基准视口，缩放与平移都相对它计算。 */
   const baseRef = useRef<ViewBox>(viewBox)
+  // SVG 默认等比居中。指针、拖拽与缩放都必须使用实际比例，不能按容器的宽高分别换算。
+  const [viewport, setViewport] = useState({ width: 0, height: 0 })
+  useEffect(() => {
+    const svg = svgRef.current
+    if (!svg) return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setViewport({ width: entry.contentRect.width, height: entry.contentRect.height })
+    })
+    observer.observe(svg)
+    return () => observer.disconnect()
+  }, [])
+  const scale = Math.min(viewport.width / viewBox.width, viewport.height / viewBox.height)
+  const unit = scale > 0 ? 1 / scale : 1
+  const zoom = baseRef.current.width / viewBox.width
+  const dense = nodes.length > FORCE_LIMIT
+  const [overview, setOverview] = useState(() => new Set<number>())
   const [hoverId, setHoverId] = useState<number | null>(null)
 
   const nodeById = useMemo(() => {
@@ -140,8 +176,7 @@ export function AssociationGraph({
   // 数据变化时重建粒子并同步收敛。同步跑完再渲染，用户看到的是已经成形的图，
   // 而不是一团从原点炸开的动画。
   useEffect(() => {
-    const ids = nodes.map((node) => node.id)
-    const seeded = seedParticles(ids)
+    const seeded = dense ? placeStars(nodes, edges) : seedParticles(nodes.map((node) => node.id))
     for (const particle of seeded) {
       const remembered = positionsRef.current.get(particle.id)
       if (remembered) {
@@ -156,7 +191,8 @@ export function AssociationGraph({
       // 用衰减之后的实际强度而非存量强度：久未被一起点亮的两条记忆理应离得更远。
       strength: edge.retention,
     }))
-    settleLayout(seeded, springsRef.current, SETTLE_TICKS)
+    if (!dense) settleLayout(seeded, springsRef.current, SETTLE_TICKS)
+    setOverview(overviewEdges(edges, new Map(seeded.map((point) => [point.id, point]))))
     for (const particle of seeded) {
       positionsRef.current.set(particle.id, { x: particle.x, y: particle.y })
     }
@@ -164,7 +200,7 @@ export function AssociationGraph({
     baseRef.current = fitted
     setViewBox(fitted)
     repaint()
-  }, [nodes, edges])
+  }, [nodes, edges, dense])
 
   useEffect(() => () => cancelAnimationFrame(rafRef.current), [])
 
@@ -178,12 +214,10 @@ export function AssociationGraph({
   const toViewPoint = useCallback((clientX: number, clientY: number) => {
     const svg = svgRef.current
     if (!svg) return { x: 0, y: 0 }
-    const rect = svg.getBoundingClientRect()
-    return {
-      x: viewBox.x + ((clientX - rect.left) / rect.width) * viewBox.width,
-      y: viewBox.y + ((clientY - rect.top) / rect.height) * viewBox.height,
-    }
-  }, [viewBox])
+    const matrix = svg.getScreenCTM()
+    if (!matrix) return { x: 0, y: 0 }
+    return new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse())
+  }, [])
 
   /**
    * 以指针位置为锚点缩放视口。
@@ -206,8 +240,9 @@ export function AssociationGraph({
         const level = base.width / nextWidth
         if (level < ZOOM_MIN || level > ZOOM_MAX) return current
         const nextHeight = current.height * ratio
-        const px = (event.clientX - rect.left) / rect.width
-        const py = (event.clientY - rect.top) / rect.height
+        const ratioToScreen = Math.min(rect.width / current.width, rect.height / current.height)
+        const px = 0.5 + (event.clientX - rect.left - rect.width / 2) / (current.width * ratioToScreen)
+        const py = 0.5 + (event.clientY - rect.top - rect.height / 2) / (current.height * ratioToScreen)
         return {
           x: current.x + (current.width - nextWidth) * px,
           y: current.y + (current.height - nextHeight) * py,
@@ -222,7 +257,8 @@ export function AssociationGraph({
 
   /** 拖拽期间每帧补跑几步迭代，让邻居跟着被拖的节点移动。 */
   const runDragFrame = useCallback(() => {
-    stepLayoutTimes(particlesRef.current, springsRef.current, DRAG_TICKS)
+    if (particlesRef.current.length <= FORCE_LIMIT)
+      stepLayoutTimes(particlesRef.current, springsRef.current, DRAG_TICKS)
     repaint()
     rafRef.current = requestAnimationFrame(runDragFrame)
   }, [])
@@ -235,93 +271,229 @@ export function AssociationGraph({
     const particle = particlesRef.current.find((item) => item.id === id)
     if (!particle) return
     particle.fixed = true
-    dragRef.current = { id, moved: 0 }
+    dragRef.current = { id, moved: 0, x: event.clientX, y: event.clientY }
     cancelAnimationFrame(rafRef.current)
-    rafRef.current = requestAnimationFrame(runDragFrame)
-  }, [runDragFrame])
+  }, [])
 
-  const onPointerMove = useCallback((event: React.PointerEvent) => {
-    const drag = dragRef.current
-    if (drag) {
-      const point = toViewPoint(event.clientX, event.clientY)
-      const particle = particlesRef.current.find((item) => item.id === drag.id)
-      if (particle) {
-        drag.moved += Math.abs(point.x - particle.x) + Math.abs(point.y - particle.y)
-        particle.x = point.x
-        particle.y = point.y
+  const onPointerMove = useCallback(
+    (event: React.PointerEvent) => {
+      const drag = dragRef.current
+      if (drag) {
+        const point = toViewPoint(event.clientX, event.clientY)
+        const particle = particlesRef.current.find((item) => item.id === drag.id)
+        if (particle) {
+          drag.moved = Math.max(drag.moved, Math.hypot(event.clientX - drag.x, event.clientY - drag.y))
+          if (drag.moved <= CLICK_SLOP) return
+          if (!rafRef.current) rafRef.current = requestAnimationFrame(runDragFrame)
+          particle.x = point.x
+          particle.y = point.y
+        }
+        return
       }
-      return
-    }
-    const pan = panRef.current
-    if (pan) {
-      const svg = svgRef.current
-      if (!svg) return
-      const rect = svg.getBoundingClientRect()
-      const dx = ((event.clientX - pan.x) / rect.width) * viewBox.width
-      const dy = ((event.clientY - pan.y) / rect.height) * viewBox.height
-      setViewBox((current) => ({ ...current, x: pan.viewX - dx, y: pan.viewY - dy }))
-    }
-  }, [toViewPoint, viewBox.width, viewBox.height])
+      const pan = panRef.current
+      if (pan) {
+        const svg = svgRef.current
+        if (!svg) return
+        const rect = svg.getBoundingClientRect()
+        const ratioToScreen = Math.min(rect.width / viewBox.width, rect.height / viewBox.height)
+        const dx = (event.clientX - pan.x) / ratioToScreen
+        const dy = (event.clientY - pan.y) / ratioToScreen
+        setViewBox((current) => ({ ...current, x: pan.viewX - dx, y: pan.viewY - dy }))
+      }
+    },
+    [toViewPoint, viewBox.width, viewBox.height, runDragFrame],
+  )
 
-  const onPointerUp = useCallback(() => {
-    const drag = dragRef.current
-    panRef.current = null
-    if (!drag) return
-    dragRef.current = null
-    cancelAnimationFrame(rafRef.current)
-    const particle = particlesRef.current.find((item) => item.id === drag.id)
-    if (particle) particle.fixed = false
-    // 松手后回稳一小段，把拖拽期间的形变收敛掉；温度取一个低值，避免整张图重排。
-    settleLayout(particlesRef.current, springsRef.current, RELAX_TICKS, 0.45)
-    for (const item of particlesRef.current) {
-      positionsRef.current.set(item.id, { x: item.x, y: item.y })
-    }
-    repaint()
-    // 位移没超过阈值就当成一次点击：拖拽和选中共用同一个按下动作。
-    if (drag.moved <= CLICK_SLOP) {
-      const node = nodeById.get(drag.id)
-      if (node) onSelect(node)
-    }
-  }, [nodeById, onSelect])
+  const onPointerUp = useCallback(
+    (cancelled = false) => {
+      const drag = dragRef.current
+      panRef.current = null
+      if (!drag) return
+      dragRef.current = null
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = 0
+      const particle = particlesRef.current.find((item) => item.id === drag.id)
+      if (particle) particle.fixed = false
+      // 松手后回稳一小段，把拖拽期间的形变收敛掉；温度取一个低值，避免整张图重排。
+      if (drag.moved > CLICK_SLOP && particlesRef.current.length <= FORCE_LIMIT)
+        settleLayout(particlesRef.current, springsRef.current, RELAX_TICKS, 0.45)
+      for (const item of particlesRef.current) {
+        positionsRef.current.set(item.id, { x: item.x, y: item.y })
+      }
+      repaint()
+      // 位移没超过阈值就当成一次点击：拖拽和选中共用同一个按下动作。
+      if (!cancelled && drag.moved <= CLICK_SLOP) {
+        const node = nodeById.get(drag.id)
+        if (node) onSelect(node)
+      }
+    },
+    [nodeById, onSelect],
+  )
 
-  const onBackgroundPointerDown = useCallback((event: React.PointerEvent) => {
-    panRef.current = {
-      x: event.clientX,
-      y: event.clientY,
-      viewX: viewBox.x,
-      viewY: viewBox.y,
-    }
-  }, [viewBox.x, viewBox.y])
+  const onBackgroundPointerDown = useCallback(
+    (event: React.PointerEvent) => {
+      panRef.current = {
+        x: event.clientX,
+        y: event.clientY,
+        viewX: viewBox.x,
+        viewY: viewBox.y,
+      }
+    },
+    [viewBox.x, viewBox.y],
+  )
 
   /** 恢复到自动适配的视口。 */
-  const resetView = useCallback(() => setViewBox(baseRef.current), [])
+  const resetView = useCallback(() => {
+    const fitted = fitViewBox(particlesRef.current, VIEW_PADDING)
+    baseRef.current = fitted
+    setViewBox(fitted)
+  }, [])
+
+  // 从右侧索引选中视口外的节点时保留缩放级别，只移动取景位置。
+  useEffect(() => {
+    const point = particlesRef.current.find((p) => p.id === selectedId)
+    if (!point) return
+    setViewBox((box) => {
+      if (point.x >= box.x && point.x <= box.x + box.width && point.y >= box.y && point.y <= box.y + box.height)
+        return box
+      return { ...box, x: point.x - box.width / 2, y: point.y - box.height / 2 }
+    })
+  }, [selectedId])
+
+  const zoomBy = (ratio: number) => {
+    setViewBox((box) => {
+      const level = baseRef.current.width / (box.width * ratio)
+      if (level < ZOOM_MIN || level > ZOOM_MAX) return box
+      return {
+        x: box.x + (box.width * (1 - ratio)) / 2,
+        y: box.y + (box.height * (1 - ratio)) / 2,
+        width: box.width * ratio,
+        height: box.height * ratio,
+      }
+    })
+  }
 
   // 每次渲染重建一次坐标索引：粒子数组是原地迭代的，缓存住引用就读不到新坐标，
   // 而节点上限只有 1000，重建一个 Map 的代价远低于一次误判的缓存。
   const positionOf = new Map<number, Particle>()
   for (const particle of particlesRef.current) positionOf.set(particle.id, particle)
-  const showLabels = nodes.length <= LABEL_NODE_LIMIT
+  const focus = hoverId ?? selectedId
+  const isDirect = (edge: MemoryEdge) => edge.source === focus || edge.target === focus
+  const visibleEdges = simplify ? edges.filter((edge) => overview.has(edge.id) || isDirect(edge)) : edges
+  const size =
+    Math.min(
+      1.5,
+      Math.max(0.55, Math.sqrt((viewport.width * viewport.height) / Math.max(1, nodes.length) / 1600)),
+    ) *
+    zoom ** 0.35
+  const radiusOf = (node: MemoryNode) =>
+    unit * (node.id === focus || node.id === selectedId ? 6.5 : nodeRadius(node.degree) * size)
 
+  // 标签按屏幕像素留白，优先展示焦点、直接邻居和连接较多的节点。
+  const labels: React.ReactNode[] = []
+  if (showLabels && scale > 0) {
+    const seen = new Set<string>()
+    const boxes: { x: number; y: number; w: number }[] = []
+    const priority = (node: MemoryNode) =>
+      node.id === focus ? Infinity : node.id === selectedId ? 1e6 : node.degree
+    const candidates = nodes.filter((node) => !neighbours || neighbours.has(node.id) || node.id === selectedId)
+    const limit =
+      nodes.length <= 18 ? 18 : Math.max(3, Math.round(((viewport.width * viewport.height) / 80000) * zoom))
+    for (const node of candidates.sort((a, b) => priority(b) - priority(a))) {
+      if (labels.length >= limit) break
+      const p = positionOf.get(node.id)
+      const text = shortLabel(node.text)
+      if (!p || !text || seen.has(text)) continue
+      const x = (p.x - viewBox.x - viewBox.width / 2) * scale + viewport.width / 2
+      const y = (p.y - viewBox.y - viewBox.height / 2) * scale + viewport.height / 2
+      const w = text.length * 12 + 8
+      const important = node.id === focus || node.id === selectedId
+      const gap = important ? 27 : radiusOf(node) * scale + 11
+      const cx = Math.max(w / 2 + 5, Math.min(viewport.width - w / 2 - 5, x))
+      if (x < 0 || x > viewport.width || y < 0 || y > viewport.height) continue
+      const outward = y < viewport.height / 2 ? -gap : gap
+      const dy = [outward, -outward].find((offset) => {
+        const cy = y + offset
+        if (
+          cy < 15 ||
+          cy > viewport.height - 15 ||
+          (cy > viewport.height - 58 && cx + w / 2 > viewport.width - 174)
+        )
+          return false
+        if (
+          boxes.some(
+            (box) => Math.abs(box.x - cx) < (w + box.w) / 2 + 10 && Math.abs(box.y - cy) < (dense ? 56 : 22),
+          )
+        )
+          return false
+        if (important) return true
+        return !particlesRef.current.some(
+          (q) =>
+            q.id !== node.id &&
+            Math.abs((q.x - p.x) * scale + x - cx) < w / 2 &&
+            Math.abs((q.y - p.y) * scale - offset) < 11,
+        )
+      })
+      if (dy === undefined) continue
+      boxes.push({ x: cx, y: y + dy, w })
+      seen.add(text)
+      labels.push(
+        <text
+          key={node.id}
+          x={p.x + (cx - x) * unit}
+          y={p.y + (dy + 4) * unit}
+          fill={important ? '#fff' : '#d0e1fc'}
+        >
+          {text}
+        </text>,
+      )
+    }
+  }
   return (
-    <div className="relative h-full w-full">
+    <div
+      className="relative h-full w-full overflow-hidden"
+      style={{
+        background:
+          'radial-gradient(ellipse at 26% 33%,#13335a88,transparent 55%),radial-gradient(ellipse at 75% 70%,#32235b88,transparent 55%),linear-gradient(155deg,#050d1e,#0b1731 55%,#060b1c)',
+      }}
+    >
+      {STAR_FIELD}
       <svg
         ref={svgRef}
         viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.width} ${viewBox.height}`}
-        className="h-full w-full cursor-grab touch-none select-none active:cursor-grabbing"
+        className="relative h-full w-full cursor-grab touch-none select-none active:cursor-grabbing"
         onPointerDown={onBackgroundPointerDown}
         onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerLeave={onPointerUp}
+        onPointerUp={() => onPointerUp()}
+        onPointerLeave={() => {
+          onPointerUp(true)
+          setHoverId(null)
+        }}
+        onPointerCancel={() => {
+          onPointerUp(true)
+          setHoverId(null)
+        }}
         role="img"
-        aria-label={`联想网络：${nodes.length} 个节点，${edges.length} 条边`}
+        aria-label={`联想网络：${nodes.length} 个节点，${edges.length} 条关联`}
       >
-        <g>
-          {edges.map((edge) => {
+        <defs>
+          {Object.entries(KIND_COLOR).map(([kind, color]) => (
+            <radialGradient key={kind} id={`halo-${kind}`}>
+              <stop stopColor={color} stopOpacity=".94" />
+              <stop offset=".22" stopColor={color} stopOpacity=".38" />
+              <stop offset=".52" stopColor={color} stopOpacity=".095" />
+              <stop offset="1" stopColor={color} stopOpacity="0" />
+            </radialGradient>
+          ))}
+        </defs>
+        <g pointerEvents="none">
+          {visibleEdges.map((edge) => {
             const a = positionOf.get(edge.source)
             const b = positionOf.get(edge.target)
             if (!a || !b) return null
-            const focused = neighbours === null
-              || (neighbours.has(edge.source) && neighbours.has(edge.target))
+            const direct = isDirect(edge)
+            const distance = Math.hypot(a.x - b.x, a.y - b.y) * scale
+            const fade = direct ? 1 : focus !== null ? 0.18 : dense ? Math.min(1, 112 / Math.max(1, distance)) : 1
             return (
               <line
                 key={edge.id}
@@ -329,88 +501,93 @@ export function AssociationGraph({
                 y1={a.y}
                 x2={b.x}
                 y2={b.y}
-                stroke="currentColor"
-                className={edge.active ? 'text-foreground' : 'text-muted-foreground'}
-                // 冻结的边画成虚线：它还在，只是不再参与扩散。
-                strokeDasharray={edge.active ? undefined : '5 5'}
-                strokeWidth={1 + 3.4 * edge.strength}
-                // 留存度映射到 0.28~0.78 而不是直接当作不透明度：真机里的边强度
-                // 长期停在建边初值 0.35 附近，直接乘出来是 0.35 的不透明度，
-                // 在浅色底上几乎看不见，整张图会显得没有边。
-                strokeOpacity={(0.28 + 0.5 * edge.retention) * (focused ? 1 : 0.16)}
-                strokeLinecap="round"
+                stroke={direct ? '#a3e6ff' : '#9fc7ff'}
+                // 冻结的边画成虚线，它们不再参与扩散。
+                strokeDasharray={edge.active ? undefined : '4 5'}
+                vectorEffect="non-scaling-stroke"
+                strokeWidth={(direct ? 0.8 : 0.45) + 0.6 * edge.strength}
+                strokeOpacity={fade * ((direct ? 0.38 : 0.24) + 0.39 * edge.retention)}
               />
             )
           })}
         </g>
-        <g>
-          {nodes.map((node) => {
-            const particle = positionOf.get(node.id)
-            if (!particle) return null
-            const radius = nodeRadius(node.degree)
-            const focused = neighbours === null || neighbours.has(node.id)
-            const isSeed = seedId === node.id
-            const isHit = spreadIds.has(node.id)
-            const selected = selectedId === node.id
-            return (
-              <g
-                key={node.id}
-                transform={`translate(${particle.x} ${particle.y})`}
-                className="cursor-pointer"
-                onPointerDown={(event) => onNodePointerDown(event, node.id)}
-                onPointerEnter={() => setHoverId(node.id)}
-                onPointerLeave={() => setHoverId(null)}
-                opacity={focused ? 1 : 0.16}
-              >
-                <title>{`${KIND_LABEL[node.kind]} #${node.refId}｜${node.text}`}</title>
-                {/* 扩散命中与种子各有一圈外环：一眼分出「起点」和「被牵出来的」。 */}
-                {isSeed || isHit ? (
-                  <circle
-                    r={radius + 7}
-                    fill="none"
-                    stroke={isSeed ? 'var(--color-primary-strong)' : KIND_COLOR[node.kind]}
-                    strokeWidth={isSeed ? 3 : 2}
-                    strokeDasharray={isSeed ? undefined : '4 3'}
-                    className={isSeed ? 'animate-pulse-dot' : undefined}
+        {nodes.map((node) => {
+          const p = positionOf.get(node.id)
+          if (!p) return null
+          const r = radiusOf(node)
+          const selected = selectedId === node.id
+          const lit = selected || focus === node.id
+          const seed = seedId === node.id
+          const hit = spreadIds.has(node.id)
+          const color = KIND_COLOR[node.kind]
+          const dim = neighbours && !neighbours.has(node.id) && !hit && !seed && !selected
+          const opacity = node.alive ? 0.45 + 0.55 * node.retention : 0.25
+          return (
+            <g
+              key={node.id}
+              transform={`translate(${p.x} ${p.y})`}
+              className="cursor-pointer"
+              onPointerDown={(event) => onNodePointerDown(event, node.id)}
+              onPointerEnter={(event) => {
+                if (event.pointerType !== 'touch' && !dragRef.current && !panRef.current) setHoverId(node.id)
+              }}
+              onPointerLeave={() => setHoverId(null)}
+              opacity={dim ? 0.24 : opacity}
+            >
+              <title>{`${KIND_LABEL[node.kind]} #${node.refId}｜${node.text}`}</title>
+              <circle r={Math.max(8 * unit, r + unit * 3)} fill="transparent" />
+              <g pointerEvents="none">
+                <circle r={r * (lit ? 6 : 4.3)} fill={`url(#halo-${node.kind})`} />
+                {(lit || node.degree >= 14 || (dense && node.id % 17 === 0)) && (
+                  <path
+                    d="M0 -3.5 L.23 -.23 2.7 0 .23 .23 0 3.5 -.23 .23 -2.7 0 -.23 -.23Z"
+                    transform={`scale(${r})`}
+                    fill={color}
+                    opacity={lit ? 1 : 0.8}
                   />
-                ) : null}
-                <circle
-                  r={radius}
-                  fill={KIND_COLOR[node.kind]}
-                  // 留存度直接映射到不透明度：正在被遗忘的记忆在图上就是淡的。
-                  fillOpacity={node.alive ? Math.max(0.32, node.retention) : 0.12}
-                  stroke="var(--color-card)"
-                  strokeWidth={selected ? 3.5 : 1.6}
-                />
-                {selected ? (
-                  <circle r={radius + 3.5} fill="none" stroke="var(--color-ink)" strokeWidth={1.6} />
-                ) : null}
-                {showLabels || focused ? (
-                  <text
-                    y={radius + 14}
-                    textAnchor="middle"
-                    className="pointer-events-none fill-foreground"
-                    style={{ fontSize: 11 }}
-                  >
-                    {shortLabel(node.text)}
-                  </text>
-                ) : null}
+                )}
+                <circle r={r} fill={color} />
+                <circle r={r * 0.54} fill="#fff" opacity={lit ? 1 : 0.9} />
+                {lit && <circle r={r + unit * 7} fill="none" stroke={color} strokeWidth={unit * 1.3} />}
+                {/* 种子与扩散命中分别用实线和虚线外环标出。 */}
+                {(seed || hit) && (
+                  <circle
+                    r={r + unit * (seed ? 12 : 5)}
+                    fill="none"
+                    stroke={seed ? 'white' : color}
+                    strokeWidth={unit * 1.5}
+                    strokeDasharray={seed ? undefined : `${unit * 3} ${unit * 2}`}
+                  />
+                )}
               </g>
-            )
-          })}
+            </g>
+          )
+        })}
+        <g
+          pointerEvents="none"
+          textAnchor="middle"
+          fontSize={12 * unit}
+          style={{ paintOrder: 'stroke' }}
+          stroke="#09162d"
+          strokeWidth={4 * unit}
+          strokeLinejoin="round"
+        >
+          {labels}
         </g>
       </svg>
-      <button
-        type="button"
-        onClick={resetView}
-        className={cn(
-          'absolute right-3 bottom-3 rounded-lg border border-border bg-card/90 px-2.5 py-1.5',
-          'text-[11px] font-medium text-muted-foreground backdrop-blur',
-          'cursor-pointer transition-colors hover:text-foreground',
-        )}
-      >
-        复位视图
-      </button>
+      <div className="absolute right-3 bottom-3 flex items-center gap-1 rounded-xl border border-white/15 bg-[#0c182d]/90 p-1 text-blue-100 shadow-lg backdrop-blur [&_button]:grid [&_button]:size-8 [&_button]:cursor-pointer [&_button]:place-items-center [&_button]:rounded-lg [&_button:hover]:bg-white/10">
+        <button type="button" title="缩小" aria-label="缩小" onClick={() => zoomBy(1.25)}>
+          <Minus size={15} />
+        </button>
+        <span className="w-10 text-center text-xs tabular-nums">{Math.round(zoom * 100)}%</span>
+        <button type="button" title="放大" aria-label="放大" onClick={() => zoomBy(0.8)}>
+          <Plus size={15} />
+        </button>
+        <div className="h-4 w-px bg-white/20" />
+        <button type="button" title="复位视图" aria-label="复位视图" onClick={resetView}>
+          <Maximize size={15} />
+        </button>
+      </div>
     </div>
   )
 }
