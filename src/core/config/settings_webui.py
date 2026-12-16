@@ -20,6 +20,7 @@ import copy
 import json
 import os
 import tempfile
+import tomllib
 
 from .adapter_selection import (
     adapter_config_path,
@@ -27,6 +28,7 @@ from .adapter_selection import (
     read_active_adapter,
 )
 from .loader import CONFIG_VERSION, _load_split_config
+from .upgrade import EXTERNAL_FEATURE_SECTIONS
 from .schema import GenerationConfig, ModelTaskConfig
 from .model_webui import (
     _normalize_generation,
@@ -573,7 +575,7 @@ def _write_documented_toml(
     for section in schema.get('sections', []):
         kind = section.get('kind', 'object')
         key = section.get('key', '')
-        # 可选段（开发者命令、发布公告）缺失时连空表头都不写：首次安装由 bootstrap
+        # 可选段缺失时连空表头都不写：首次安装由 bootstrap
         # 剔除，保存设置时取值为默认值的由 _drop_default_optional_sections 剔除；
         # 常规配置段仍保持完整模板行为。
         if section.get('omit_when_missing') and not _section_values(document, key):
@@ -626,6 +628,23 @@ def _write_documented_toml(
                 _write_fields(lines, fields, item)
                 _write_nested_tables(lines, key, fields, item)
     path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+
+
+def _preserve_external_sections(path: Path, original: bytes) -> None:
+    """保留由外部扩展维护的功能段，不向设置页返回这些值，也不接受前端覆盖。"""
+    old = tomllib.loads(original.decode('utf-8-sig'))
+    sections = {
+        key: value for key, value in old.items()
+        if key in EXTERNAL_FEATURE_SECTIONS and isinstance(value, dict)
+    }
+    if not sections:
+        return
+    with path.open('a', encoding='utf-8') as output:
+        for section, values in sections.items():
+            output.write(f'\n[{section}]\n')
+            for key, value in values.items():
+                output.write(f'{_toml_inline(key)} = {_toml_inline(value)}\n')
+
 
 def save(directory: Path, values: Dict[str, Any]) -> Dict[str, Any]:
     """校验 WebUI 提交的全部配置并原子写回磁盘。
@@ -711,6 +730,7 @@ def save(directory: Path, values: Dict[str, Any]) -> Dict[str, Any]:
                 ),
                 CONFIG_VERSION,
             )
+            _preserve_external_sections(tmp / 'features.toml', originals['features.toml'])
             _write_documented_toml(
                 adapter_tmp, _adapter_write_schema(adapter_section),
                 _overlay_dotted_sections(

@@ -196,6 +196,7 @@ function NavEntry({ item, active, collapsed, pillId }: NavEntryProps) {
  */
 function NavList({ collapsed, pillId }: { collapsed: boolean; pillId: string }) {
   const { pathname } = useLocation()
+  const { developerCommands } = useAuth()
   const active = findActiveNav(pathname)
   return (
     <LayoutGroup id={pillId}>
@@ -209,7 +210,7 @@ function NavList({ collapsed, pillId }: { collapsed: boolean; pillId: string }) 
                 {group.label}
               </p>
             )}
-            {group.items.map((item) => (
+            {group.items.filter((item) => !item.developerOnly || developerCommands).map((item) => (
               <NavEntry
                 key={item.to}
                 item={item}

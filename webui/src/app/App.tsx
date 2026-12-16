@@ -13,7 +13,7 @@
  */
 import { MotionConfig } from 'motion/react'
 import { lazy } from 'react'
-import { BrowserRouter, Route, Routes } from 'react-router'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 
 import { AppShell } from '@/components/layout/AppShell'
 import { Loading, Toaster } from '@/components/ui'
@@ -74,7 +74,7 @@ const EmojisPage = lazy(() =>
  * 该分支仅用于开发服务器下的手输地址。
  */
 function AuthGate() {
-  const { checking, authenticated } = useAuth()
+  const { checking, authenticated, developerCommands } = useAuth()
 
   if (checking) {
     return (
@@ -94,7 +94,7 @@ function AuthGate() {
         <Route path="tools" element={<ToolsConfigPage />} />
         <Route path="plugins" element={<PluginMarketPage />} />
         <Route path="settings" element={<SettingsConfigPage />} />
-        <Route path="developer/commands" element={<DeveloperCommandsPage />} />
+        <Route path="developer/commands" element={developerCommands ? <DeveloperCommandsPage /> : <Navigate to="/" replace />} />
         <Route path="persons" element={<PersonsPage />} />
         <Route path="persons/:personId" element={<PersonsPage />} />
         <Route path="jargon" element={<JargonPage />} />

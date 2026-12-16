@@ -32,6 +32,7 @@ export interface NavItem {
   label: string
   /** lucide 图标组件。 */
   icon: LucideIcon
+  developerOnly?: boolean
 }
 
 /** 一组语义相关的导航入口。 */
@@ -78,7 +79,7 @@ export const NAV_GROUPS: Array<NavGroup> = [
       { to: '/tools', label: '工具与 MCP', icon: Plug },
       { to: '/plugins', label: '插件市场', icon: Store },
       { to: '/settings', label: '月璃设置', icon: Settings },
-      { to: '/developer/commands', label: '开发者命令', icon: SquareTerminal },
+      { to: '/developer/commands', label: '开发者命令', icon: SquareTerminal, developerOnly: true },
     ],
   },
 ]

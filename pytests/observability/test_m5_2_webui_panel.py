@@ -6,13 +6,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import pytest
+
 from src.core.api.auth import SESSION_COOKIE_NAME, token_manager
+from src.core.api.state import app_state
 from src.core.api.http import router as http_router
 from src.core.api.ws import router as ws_router
 from src.core.logging.logger import WebUiLogHandler
@@ -20,7 +23,8 @@ from src.core.memory.store import FactInput
 from src.core.observe.store import event_store
 from src.core.persona.state import EventDelta
 from src.core.platform_io.registry import StreamRegistry
-from src.core.config.schema import Config
+from src.core.config.schema import Config, DeveloperConfig
+from src.core.webui import app as webui_app
 from src.core.services.chat import ChatService
 from src.core.webui.logs import webui_logs
 
@@ -207,3 +211,25 @@ def test_event_websocket_reports_truncated_replay(web_client: TestClient) -> Non
     assert frame['truncated'] is True
     assert frame['from'] > 1
     assert len(frame['events']) == 1_000
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_developer_page_visibility(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool) -> None:
+    """网页入口与目录接口受同一开关控制，匿名浏览器看不到开关值和命令。"""
+    monkeypatch.setattr(app_state, 'developer_config', DeveloperConfig(enabled=enabled))
+    monkeypatch.setattr(webui_app, '_WEBUI_DIST', tmp_path)
+    (tmp_path / 'index.html').write_text('test', encoding='utf-8')
+    app = FastAPI()
+    app.include_router(http_router)
+    webui_app.mount_webui(app)
+    with TestClient(app, client=('127.0.0.1', 41300)) as client:
+        assert client.get('/auth/session').json() == {'authenticated': False}
+        assert client.get('/api/developer/commands').status_code == 401
+        for login, body in [('/auth/auto', {}), ('/auth/login', {'token': 'test-token-fixture'})]:
+            result = client.post(login, json=body)
+            assert result.status_code == 200
+            assert result.json().get('developerCommands', False) is enabled
+            assert client.get('/auth/session').json().get('developerCommands', False) is enabled
+            assert client.get('/developer/commands').status_code == (200 if enabled else 404)
+            assert client.get('/api/developer/commands').status_code == (200 if enabled else 404)
+            client.post('/auth/logout').raise_for_status()

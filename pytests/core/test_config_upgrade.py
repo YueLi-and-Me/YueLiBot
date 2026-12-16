@@ -6,7 +6,8 @@ from pathlib import Path
 
 import tomllib
 
-from src.core.config.upgrade import AddedField, apply_added_fields, apply_removed_fields
+from src.core.config.schema import FeatureDocument
+from src.core.config.upgrade import AddedField, apply_added_fields, apply_removed_fields, diff_document
 
 
 def test_apply_added_fields_matches_commented_section_header(tmp_path: Path) -> None:
@@ -80,3 +81,9 @@ def test_apply_added_fields_reverts_invalid_toml(tmp_path: Path) -> None:
 
     assert path.read_text(encoding='utf-8') == original
     assert tomllib.loads(path.read_text(encoding='utf-8'))['schedule']['fallback_theme'] == '正常值'
+
+
+def test_功能升级保留已迁出的手写段() -> None:
+    raw = {'update_announce': {'enabled': True, 'group': '12345'}, 'obsolete': {'old': True}}
+    diff = diff_document(raw, FeatureDocument, 'features.toml')
+    assert diff.removed == ['obsolete']

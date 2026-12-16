@@ -23,15 +23,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Tuple, Type, get_args, get_origin
 
+from pydantic import BaseModel
+
 import re
 import shutil
 import tomllib
 import types
 import typing
 
-from pydantic import BaseModel
-
-from src.core.config.schema import CONFIG_VERSION
+from src.core.config.schema import CONFIG_VERSION, FeatureDocument
 from src.core.logging.console_layout import print_box
 from src.core.logging.logger import get_logger
 
@@ -40,6 +40,9 @@ logger = get_logger(__name__)
 # 版本段不参与字段增删：它的值由 read_versioned_toml 单独校验，升级器在字段对账
 # 全部写成功之后才通过 _rewrite_version 改写，避免出现「版本已新、字段还旧」。
 _SKIP_SECTIONS = frozenset({'inner'})
+
+# 已移交给独立插件的历史配置由插件管理。主体不加载这些段，升级与面板保存也要保留。
+EXTERNAL_FEATURE_SECTIONS = frozenset({'update_announce'})
 
 # 改名字段，按文件列出「新路径 -> 旧路径」。旧版本文件只有旧键时，新键沿用旧值；
 # 口径与 electron/main/config.ts 读取 bot.toml 时的旧键迁移一致。
@@ -321,6 +324,8 @@ def diff_document(raw: Dict[str, Any], model: Type[BaseModel], name: str) -> Fil
     副作用：无。
     """
 
+    if model is FeatureDocument:
+        raw = {key: value for key, value in raw.items() if key not in EXTERNAL_FEATURE_SECTIONS}
     added, removed = _diff_section(raw, model, '')
     return FileDiff(name=name, added=added, removed=removed)
 

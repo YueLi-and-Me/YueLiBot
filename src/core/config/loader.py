@@ -409,7 +409,6 @@ def _load_split_config(directory: Path) -> Config:
         log=features_document.log,
         advanced=features_document.advanced,
         developer=features_document.developer,
-        update_announce=features_document.update_announce,
     )
 
 
@@ -513,7 +512,6 @@ RESTART_REQUIRED_PREFIXES: Tuple[str, ...] = (
     'log',                        # 日志管道、快照与事件保留策略启动定型
     'desktop_pet',                # 桌面外壳子进程及其启动参数
     'telemetry',                  # 遥测服务启动装配
-    'update_announce',            # 发布公告服务启动装配
     'advanced',                   # 插件依赖、代理与兼容策略启动装配
     'emoji',                      # 表情包库及内容审查、向量索引服务启动装配
 )

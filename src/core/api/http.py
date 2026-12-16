@@ -390,12 +390,17 @@ async def health() -> dict:
     return {"ok": True}
 
 
+def _panel_capabilities() -> dict:
+    """仅在登录成功后返回本机启用的可选页面，普通实例维持原响应。"""
+    return {'developerCommands': True} if app_state.developer_config.enabled else {}
+
+
 @router.post('/auth/auto', dependencies=[Depends(_require_loopback)])
 async def web_auto_login(response: Response) -> dict:
     """本机浏览器免手输 token：回环地址直接创建登录会话。
 
     :param response: FastAPI 注入的响应对象，用于写入会话 Cookie。
-    :return: 固定 ``{'ok': True}``。
+    :return: 登录结果及已启用的可选页面。
     副作用：在响应上设置 HttpOnly 会话 Cookie 并禁用缓存。
     """
     response.set_cookie(
@@ -406,7 +411,7 @@ async def web_auto_login(response: Response) -> dict:
         path='/',
     )
     response.headers['Cache-Control'] = 'no-store'
-    return {'ok': True}
+    return {'ok': True, **_panel_capabilities()}
 
 
 @router.post('/runtime/shutdown', dependencies=[Depends(_auth), Depends(_require_loopback)])
@@ -454,7 +459,7 @@ async def web_login(body: WebLoginBody, response: Response) -> dict:
     :param body: 包含用户输入认证 token 的请求模型。
     :param response: FastAPI 响应对象，用于设置会话 Cookie 和禁止缓存。
 
-    :return: ``{'ok': True}``。
+    :return: 登录结果及已启用的可选页面。
 
     :raises fastapi.HTTPException: token 不匹配当前进程 token 时返回 401。
 
@@ -472,7 +477,7 @@ async def web_login(body: WebLoginBody, response: Response) -> dict:
         path='/',
     )
     response.headers['Cache-Control'] = 'no-store'
-    return {'ok': True}
+    return {'ok': True, **_panel_capabilities()}
 
 
 @router.post('/auth/logout')
@@ -514,7 +519,9 @@ async def web_session(
         verify_token(extract_bearer(authorization))
         or verify_session(session_token or '')
     )
-    return {'authenticated': authenticated}
+    if not authenticated:
+        return {'authenticated': False}
+    return {'authenticated': True, **_panel_capabilities()}
 
 
 @router.get('/runtime/health', dependencies=[Depends(_auth)])
@@ -538,8 +545,10 @@ async def developer_commands() -> dict:
     :return: 当前开关、统一 owner 要求和注册命令的展示字段。
     副作用：不执行命令，不读取命令输出，不修改注册表或配置。
     """
+    if not app_state.developer_config.enabled:
+        raise HTTPException(status_code=404, detail='页面不存在')
     return {
-        'enabled': app_state.developer_config.enabled,
+        'enabled': True,
         'ownerRequired': True,
         'commands': [
             {

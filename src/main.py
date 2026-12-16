@@ -34,8 +34,8 @@ from src.core.memory.embed import EmbeddingClient, build_client
 from src.core.runtime.backend_runtime import create_backend_runtime, runtime_file_path
 from src.core.runtime.child_process import ChildProcess
 from src.core.runtime.consent import require_consent
-from src.core.runtime.telemetry import TelemetryService, describe_for_console, TELEMETRY_ENDPOINT
-from src.core.runtime.update_notes import announce_update, read_last_version
+from src.core.runtime.telemetry import TelemetryService, describe_for_console
+from src.core.runtime.update_notes import announce_update
 from src.core.runtime.clock import now as current_time
 from src.core.logging.console_layout import print_box, print_line
 from src.core.logging.logger_colors import HIGHLIGHT_COLOR, is_color_enabled
@@ -86,10 +86,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 # 停止单个子进程的等待秒数，超时后强制终止。适配器与外壳都没有需要落盘的状态，
 # 这里只需覆盖「进程收到终止信号到真正消失」的时间。
 CHILD_STOP_GRACE_SECONDS = 5.0
-
-# 发布公告读取广播端点的间隔，单位秒。十分钟一次，与匿名统计心跳同一量级：
-# 广播端点每发一版才变一次，查得再勤也不会更早知道，而公告迟到十分钟没有代价。
-UPDATE_CHECK_INTERVAL_S = 600.0
 
 logger = get_logger('main')
 
@@ -694,10 +690,6 @@ def main() -> None:
     logger.info('startup_begin', bot=cfg.bot.name, dataDir=str(data_dir))
     _announce_official_group()
     _announce_model_routing(cfg)
-    # 上次启动运行的版本，必须在 announce_update 之前取：后者会把同一个字段改写成
-    # 当前版本，取晚了就只剩「没有升级」这一种结论，发布公告会被永久吞掉。
-    # 两个功能共用一份状态文件、语义不同，读取顺序就是它们之间唯一的契约。
-    previous_version = read_last_version(data_dir)
     # 本机版本号高于上次运行时才报告，内容取自仓库根的 CHANGELOG.md。
     # 放在这里而不是启动末段：到那时版本更新会被服务清单、自检结果、连接坐标
     # 挤到屏幕外，而它是本次启动里唯一「用户需要读完」的信息。
@@ -1232,35 +1224,6 @@ def main() -> None:
     telemetry = TelemetryService(data_dir, enabled=cfg.telemetry.enabled)
     print_box('匿名统计', describe_for_console(cfg.telemetry.enabled), publish=False)
     lifecycle.register('telemetry', telemetry.startup, telemetry.shutdown)
-
-    # 发布公告：默认关闭且群号默认为空，只在明确填了 [update_announce] 的那份配置里
-    # 生效。它读的广播端点由发布流程写入，所以公告时机由发版决定，本机只负责发现与投递。
-    #
-    # 上次运行的版本在启动早期就取出并注入：announce_update 会把同一个字段改写成当前
-    # 版本，等公告服务的循环跑起来再读，就只剩「没有升级」这一种结论，紧接发版的部署
-    # 会把公告永久吞掉。
-    from src.core.services.update_announce import UpdateAnnounceService
-    update_announce = UpdateAnnounceService(
-        data_dir,
-        cfg.update_announce,
-        project_root=PROJECT_ROOT,
-        registry=app_state.registry,
-        broker=broker,
-        register_stream=_register_platform_stream,
-        store=app_state.chat.memory,
-        db=db,
-        embed_knowledge=vector_service.embed_knowledge,
-        endpoint=TELEMETRY_ENDPOINT,
-        interval_s=UPDATE_CHECK_INTERVAL_S,
-        previous_version=previous_version,
-    )
-    lifecycle.register('update_announce', update_announce.startup, update_announce.shutdown)
-    if update_announce.active:
-        print_box(
-            '发布公告',
-            [f'目标群：{cfg.update_announce.group}', f'检查间隔：{UPDATE_CHECK_INTERVAL_S / 60:.0f} 分钟'],
-            source=__name__,
-        )
 
     lifecycle.register('vector', vector_service.startup, vector_service.shutdown)
     lifecycle.register('emoji_vectors', emoji_library.startup, emoji_library.shutdown)

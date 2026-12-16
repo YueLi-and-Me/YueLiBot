@@ -10,12 +10,18 @@ import type { ReactNode } from 'react'
 
 import { apiFetch, apiMutate, UnauthorizedError } from '@/lib/api'
 
+interface PanelCapabilities {
+  developerCommands?: boolean
+}
+
 /** 认证上下文暴露的状态与方法。 */
 interface AuthContextValue {
   /** 会话检查是否已完成（未完成时渲染加载态）。 */
   checking: boolean
   /** 当前是否已通过认证。 */
   authenticated: boolean
+  /** 当前实例是否开启开发者命令页。 */
+  developerCommands: boolean
   /** 登录页需要展示的错误/提示文本。 */
   loginMessage: string
   /**
@@ -46,22 +52,29 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [checking, setChecking] = useState(true)
   const [authenticated, setAuthenticated] = useState(false)
+  const [developerCommands, setDeveloperCommands] = useState(false)
   const [loginMessage, setLoginMessage] = useState('')
 
   useEffect(() => {
     let cancelled = false
     const autoLogin = async () => {
       try {
-        const state = await apiFetch<{ authenticated: boolean }>('/auth/session')
-        if (!cancelled) setAuthenticated(state.authenticated)
+        const state = await apiFetch<PanelCapabilities & { authenticated: boolean }>('/auth/session')
+        if (!cancelled) {
+          setDeveloperCommands(state.developerCommands === true)
+          setAuthenticated(state.authenticated)
+        }
         if (state.authenticated) return
       } catch {
         if (!cancelled) setLoginMessage('连接不到后端，请确认服务已启动。')
         return
       }
       try {
-        await apiMutate('/auth/auto', 'POST')
-        if (!cancelled) setAuthenticated(true)
+        const result = await apiMutate<PanelCapabilities>('/auth/auto', 'POST')
+        if (!cancelled) {
+          setDeveloperCommands(result.developerCommands === true)
+          setAuthenticated(true)
+        }
       } catch {
         if (!cancelled) setLoginMessage('自动登录不可用，请输入后端 token。')
       }
@@ -76,7 +89,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (token: string) => {
     try {
-      await apiMutate('/auth/login', 'POST', { token })
+      const result = await apiMutate<PanelCapabilities>('/auth/login', 'POST', { token })
+      setDeveloperCommands(result.developerCommands === true)
     } catch (error) {
       return error instanceof UnauthorizedError
         ? 'token 不正确，请重新输入。'
@@ -93,19 +107,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!(error instanceof UnauthorizedError)) throw error
     })
     setAuthenticated(false)
+    setDeveloperCommands(false)
     setLoginMessage('已安全登出。')
   }, [])
 
   const handleUnauthorized = useCallback((error: unknown) => {
     if (error instanceof UnauthorizedError) {
       setAuthenticated(false)
+      setDeveloperCommands(false)
       setLoginMessage('登录已失效，请重新输入 token。')
     }
   }, [])
 
   const value = useMemo<AuthContextValue>(
-    () => ({ checking, authenticated, loginMessage, login, logout, handleUnauthorized }),
-    [checking, authenticated, loginMessage, login, logout, handleUnauthorized],
+    () => ({ checking, authenticated, developerCommands, loginMessage, login, logout, handleUnauthorized }),
+    [checking, authenticated, developerCommands, loginMessage, login, logout, handleUnauthorized],
   )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

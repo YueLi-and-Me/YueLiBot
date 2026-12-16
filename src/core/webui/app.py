@@ -6,9 +6,11 @@
 
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
+
+from src.core.api.state import app_state
 
 
 # 本模块位于 src/core/webui/，项目根在第 3 层父目录；构建产物由前端写到根下的 out/webui。
@@ -68,7 +70,9 @@ def mount_webui(app: FastAPI) -> None:
 
         @app.get('/developer/commands', include_in_schema=False)
         async def developer_commands_page() -> FileResponse:
-            """返回开发者命令只读页共用的 SPA 入口文件。"""
+            """仅在实例开启开发者命令时提供页面入口。"""
+            if not app_state.developer_config.enabled:
+                raise HTTPException(status_code=404, detail='页面不存在')
             return FileResponse(index_path, headers={'Cache-Control': 'no-store'})
 
         @app.get('/persons', include_in_schema=False)

@@ -154,7 +154,11 @@ def test_save_keeps_handwritten_optional_sections(config_copy: Path) -> None:
         '[developer]\nenabled = true\n\n[update_announce]\nenabled = true\ngroup = "123456"\n',
     )
     before = settings_webui.snapshot(config_copy)
-    assert settings_webui.save(config_copy, before['values'])['ok'] is True
+    assert 'update_announce' not in before['values']['features.toml']
+    submitted = {**before['values'], 'features.toml': {
+        **before['values']['features.toml'], 'update_announce': {'enabled': False, 'group': '999'},
+    }}
+    assert settings_webui.save(config_copy, submitted)['ok'] is True
     disk = tomllib.loads((config_copy / 'features.toml').read_text(encoding='utf-8'))
     assert disk['update_announce'] == {'enabled': True, 'group': '123456'}
     assert disk['developer'] == {'enabled': True}
