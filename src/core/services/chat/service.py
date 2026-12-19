@@ -2958,6 +2958,7 @@ class ChatService(
                 private_in_group=self._private_facts_in_group,
                 exclude_marked=exclude_marked,
             ),
+            stream_kind=context.stream.kind,
             exclude_marked=exclude_marked,
         )
         # 反馈纠错锚点：主动消息注入的事实同样进入观察；链路默认关闭，关闭时零写入。

@@ -190,7 +190,7 @@ class TestImpressionAsRetrievalQuery:
     def test_short_reply_recall_rescued_by_impression(self, db):
         """★R-1：当前消息是「哈哈」这类无检索词时，印象命中的事实仍可召回。"""
         store = MemoryStore(db)
-        store.add_fact(OWNER_PERSON_ID, FactInput(kind='偏好', content='他喜欢手冲咖啡'), NOW)
+        store.add_fact(OWNER_PERSON_ID, FactInput(origin_kind='group', kind='偏好', content='他喜欢手冲咖啡'), NOW)
         impression = '这几天大家一直在聊手冲咖啡的冲煮手法和器具。'
 
         # 当前文本单独检索：短应答没有有效词，召回为空（改造前行为）。
@@ -246,10 +246,10 @@ class TestMultiPersonRecall:
         registry = StreamRegistry(db)
         other = registry.create_person('contact', 1_700_000_000_001)
         store.add_fact(
-            OWNER_PERSON_ID, FactInput(kind='偏好', content='她喜欢手冲咖啡'), NOW,
+            OWNER_PERSON_ID, FactInput(origin_kind='group', kind='偏好', content='她喜欢手冲咖啡'), NOW,
         )
         store.add_fact(
-            other.id, FactInput(kind='偏好', content='他在咖啡馆做兼职'), NOW,
+            other.id, FactInput(origin_kind='group', kind='偏好', content='他在咖啡馆做兼职'), NOW,
         )
 
         hits = store.recall_facts_in_scope(
@@ -264,10 +264,10 @@ class TestMultiPersonRecall:
         registry = StreamRegistry(db)
         other = registry.create_person('contact', 1_700_000_000_001)
         mine = store.add_fact(
-            OWNER_PERSON_ID, FactInput(kind='偏好', content='她喜欢手冲咖啡'), NOW,
+            OWNER_PERSON_ID, FactInput(origin_kind='group', kind='偏好', content='她喜欢手冲咖啡'), NOW,
         ).fact_id
         theirs = store.add_fact(
-            other.id, FactInput(kind='偏好', content='他在咖啡馆做兼职'), NOW,
+            other.id, FactInput(origin_kind='group', kind='偏好', content='他在咖啡馆做兼职'), NOW,
         ).fact_id
         hits = store.recall_facts_in_scope(
             (OWNER_PERSON_ID, other.id), '咖啡', 6, NOW + 1, stream_kind='group',

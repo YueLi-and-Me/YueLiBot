@@ -57,7 +57,7 @@ def _seed_knowledge(db, contents: List[str]) -> None:
     for content in contents:
         db.execute(
             'INSERT INTO knowledge (content, content_key, source, created_at) VALUES (?, ?, ?, ?)',
-            (content, exact_key(content), 'test', _NOW),
+            (content, exact_key(content), 'import_center', _NOW),
         )
     db.commit()
     index_knowledge(db, limit=1000)

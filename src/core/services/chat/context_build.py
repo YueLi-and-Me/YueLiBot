@@ -618,6 +618,7 @@ class ContextBuildMixin:
             self.memory,
             prepared.context.person.id,
             selected_facts,
+            stream_kind=context.stream.kind,
             exclude_marked=prepared.exclude_marked,
         )
         # 反馈纠错锚点：事实真的进了提示词才登记待观察；链路默认关闭，关闭时零写入。
@@ -652,7 +653,8 @@ class ContextBuildMixin:
             'jargon': prepared.jargon,
             # 只注入本轮在场者的画像；按亲密度取前 N、空画像不算数与确凿/印象
             # 两档的取数都在 profile.py，渲染分两档呈现在 prompt.py。
-            'impressions': profiles_for_injection(
+            # 人物画像混合了私聊情节和事实，无法对生成摘要逐句溯源。
+            'impressions': [] if context.stream.kind == 'group' else profiles_for_injection(
                 self._db,
                 self._present_person_ids(prepared.context, prepared.batch_person_ids),
                 name_of=lambda person_id: self._impression_name(person_id, prepared.context),

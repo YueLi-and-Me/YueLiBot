@@ -96,8 +96,8 @@ async def test_group_buffer_starts_with_one_persons_contiguous_prefix(db) -> Non
     bob = chat._registry.resolve_inbound(
         'qq', 'group', 'group-mixed', 'bob', 'Bob', 'Bob', 1_800_000_000_001,
     )
-    chat.memory.add_fact(alice.person.id, FactInput(kind='偏好', content='Alice只喜欢蓝莓'), 1_800_000_000_002)
-    chat.memory.add_fact(bob.person.id, FactInput(kind='偏好', content='Bob只喜欢芒果'), 1_800_000_000_003)
+    chat.memory.add_fact(alice.person.id, FactInput(origin_kind='group', kind='偏好', content='Alice只喜欢蓝莓'), 1_800_000_000_002)
+    chat.memory.add_fact(bob.person.id, FactInput(origin_kind='group', kind='偏好', content='Bob只喜欢芒果'), 1_800_000_000_003)
     alice_before = chat.persona.get(alice.person.id)
     bob_before = chat.persona.get(bob.person.id)
 

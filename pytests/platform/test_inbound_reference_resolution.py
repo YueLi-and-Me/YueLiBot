@@ -187,6 +187,7 @@ async def test_runner_restores_quote_content_and_mention_name() -> None:
         {
             'get_msg': {
                 'data': {
+                    'group_id': 86420,
                     'message_id': 4173,
                     'sender': {'user_id': 900000001, 'nickname': '凌白'},
                     'message': [{'type': 'text', 'data': {'text': '谁家好人没事打句号'}}],
@@ -290,6 +291,7 @@ async def test_quote_of_bot_message_uses_bot_display_name() -> None:
         {
             'get_msg': {
                 'data': {
+                    'group_id': 86420,
                     'message_id': 4177,
                     'sender': {'user_id': 13579, 'nickname': '这个昵称不该出现'},
                     'message': [{'type': 'text', 'data': {'text': '他多久没冒泡了'}}],
@@ -327,6 +329,7 @@ async def test_quote_preview_neutralizes_forward_placeholder() -> None:
         {
             'get_msg': {
                 'data': {
+                    'group_id': 86420,
                     'message_id': 4173,
                     'sender': {'user_id': 900000001, 'nickname': '凌白'},
                     'message': [{'type': 'forward', 'data': {'id': 'res-1'}}],
@@ -366,6 +369,7 @@ async def test_reply_to_bot_message_sets_replied_to_me() -> None:
         {
             'get_msg': {
                 'data': {
+                    'group_id': 86420,
                     'message_id': 4177,
                     'sender': {'user_id': 13579, 'nickname': '这个昵称不该出现'},
                     'message': [{'type': 'text', 'data': {'text': '他多久没冒泡了'}}],
@@ -401,6 +405,7 @@ async def test_reply_to_other_message_leaves_replied_to_me_false() -> None:
         {
             'get_msg': {
                 'data': {
+                    'group_id': 86420,
                     'message_id': 4173,
                     'sender': {'user_id': 900000001, 'nickname': '凌白'},
                     'message': [{'type': 'text', 'data': {'text': '谁家好人没事打句号'}}],
@@ -477,6 +482,7 @@ def _quote_of_bot_transport(payload: Dict[str, Any]) -> _RecordingTransport:
         {
             'get_msg': {
                 'data': {
+                    'group_id': 86420,
                     'message_id': 4177,
                     'sender': {'user_id': 13579, 'nickname': '月璃'},
                     'message': [{
@@ -554,3 +560,21 @@ async def test_backend_payload_carries_authored_text() -> None:
     assert seen[0]['text'] == '[回复 月璃：再戳就把你池子里的石头全捐了]捐吧'
     assert seen[0]['authoredText'] == '捐吧'
     assert seen[0]['repliedToMe'] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('origin', [{'message_type': 'private'}, {'group_id': 76543}, {}])
+async def test_group_quote_must_belong_to_current_group(origin):
+    payload = _group_payload([
+        {'type': 'reply', 'data': {'id': '4173'}},
+        {'type': 'text', 'data': {'text': '？'}},
+    ])
+    transport = _RecordingTransport([payload], {'get_msg': {'data': {
+        **origin, 'message_id': 4173, 'sender': {'user_id': 123, 'nickname': '私人称呼'},
+        'message': [{'type': 'text', 'data': {'text': '不能跨会话的原话'}}],
+    }}})
+    backend = _CollectingBackend()
+    runner = OneBot11Runner(_document(['86420']), backend_port=1, token='backend-secret',
+                            transport=transport, backend=backend)
+    await runner._consume_protocol_events('13579', '月璃')
+    assert backend.submitted[0].text == '[引用消息]？'

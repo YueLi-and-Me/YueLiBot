@@ -304,8 +304,10 @@ def _load_scope_rows(db: sqlite3.Connection, stream_id: int) -> List[sqlite3.Row
     """
 
     return db.execute(
-        'SELECT id, term, stream_id FROM jargon WHERE stream_id = ? OR stream_id IS NULL',
-        (stream_id,),
+        # 私聊里的例句只能用于本会话的释义，不能作为全局词条的学习证据。
+        '''SELECT id, term, stream_id FROM jargon WHERE stream_id = ?
+           OR (stream_id IS NULL AND EXISTS (SELECT 1 FROM streams WHERE id=? AND kind='group'))''',
+        (stream_id, stream_id),
     ).fetchall()
 
 

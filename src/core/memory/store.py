@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import (
-    AbstractSet, Any, Iterable, Iterator, Mapping, Optional, Sequence, TypeVar,
+    AbstractSet, Any, Iterable, Iterator, List, Mapping, Optional, Sequence, TypeVar,
 )
 
 import json
@@ -27,12 +27,12 @@ from .quantize import quantize
 from .relay import record_relay
 from .similarity import exact_key, is_same_fact
 from .scope import (
-    ORIGIN_DIRECT, ORIGIN_GROUP, ORIGIN_LEGACY, SCOPE_ALL, fact_visible_in_stream,
+    ORIGIN_LEGACY, fact_visible_in_stream,
 )
 from .tokenize import index_tokens, match_query, words
 from .tuning import blend_score
 
-from src.core.platform_io.types import ConversationContext, InboundMessage
+from src.core.platform_io.types import ConversationContext, InboundMessage, StreamKind
 from src.core.runtime.clock import now as current_time
 from src.core.db.schema import DDL, SCHEMA_VERSION, SEED
 from src.core.observe import events as trace
@@ -158,9 +158,7 @@ class FactWrite:
         空列表表示没有冲突。冲突只上报不解决：两条都保留，由提示词并排呈现。
     :ivar superseded: 本次被显式取代（回填 ``superseded_by``）的旧行 ID；
         ``0`` 表示没有发生取代。
-    :ivar origin_promoted: 本次强化是否把既有行的来源从 ``direct`` 升格为
-        ``group``。升格是唯一允许的改写方向——direct 被群聊重说即视为已公开；
-        新建行落库不是改写，恒为 ``False``。
+    :ivar origin_promoted: 兼容旧调用方。强化保留原文和原权限，恒为 False。
     :ivar operation_id: 本次取代写入的事实操作流水 ID；未发生取代时为 ``0``。
         人工管理链路靠它把流水号带回给调用方。
     """
@@ -832,10 +830,7 @@ class MemoryStore:
            返回值里的 ``conflict_with`` 让调用方知道发生了冲突。冲突只被看见，
            不按时间取新、不按分数取高、不在写入侧二选一。
 
-        来源标记随本次写入一并落库：新建行直接落 ``input.origin_kind``；强化
-        命中既有行时只在「既有 ``direct`` 被群聊重说」这一种方向上升格为
-        ``group``，``legacy`` 与 ``group`` 永不改写。来源与正文在同一事务里
-        提交，中途失败不会留下「正文已落库、来源仍是默认值」的行。
+        来源与正文一并落库。相似命中只强化旧行，不改写原文的来源。
 
         :param person_id: 事实所属人物 ID。
         :param input: 事实正文、类型、账本字段与来源标记；``actor`` 在发生显式
@@ -893,24 +888,12 @@ class MemoryStore:
                 )
                 if superseded else 0
             )
-            # 来源改写只有「既有 direct 被群聊重说升格 group」一个方向：说过即视为
-            # 已公开。legacy 与 group 永不降格，其余方向一律保持原值；升格与强化
-            # 的 UPDATE 在同一事务里提交。
-            origin_promoted = (
-                input.origin_kind == ORIGIN_GROUP
-                and existing['origin_kind'] == ORIGIN_DIRECT
-            )
-            if origin_promoted:
-                self._db.execute(
-                    'UPDATE facts SET origin_kind = ? WHERE id = ? AND person_id = ?',
-                    (ORIGIN_GROUP, existing['id'], person_id),
-                )
+            # 相似命中仍保留旧正文，其中可能包含新发言没有披露的细节。
             self._db.commit()
             return FactWrite(
                 fact_id=existing['id'],
                 created=False,
                 superseded=superseded,
-                origin_promoted=origin_promoted,
                 operation_id=operation_id,
             )
 
@@ -987,11 +970,24 @@ class MemoryStore:
         ).fetchall()
         return [int(r[0]) for r in rows]
 
+    def public_facts(self, facts: Sequence[RecalledFact]) -> List[RecalledFact]:
+        """渲染群聊前按主键和正文复核，阻止缓存或异步重排带回已变更的事实。"""
+        if not facts:
+            return []
+        ids = [fact.id for fact in facts]
+        marks = ','.join('?' * len(ids))
+        allowed = {row[0]: row[1] for row in self._db.execute(
+            f"""SELECT id,content,origin_kind FROM facts WHERE id IN ({marks})
+                AND active=1 AND superseded_by IS NULL""", ids,
+        ) if fact_visible_in_stream(row[2], 'group')}
+        return [fact for fact in facts if allowed.get(fact.id) == fact.content]
+
     def slot_conflicts(
         self,
         person_id: int,
         fact_ids: Iterable[int],
         *,
+        stream_kind: StreamKind = 'direct',
         exclude_marked: bool = False,
     ) -> dict[int, tuple[str, list[tuple[int, str]]]]:
         """读取给定事实所属的槽位冲突组，供提示词把对不上的几条并排渲染。
@@ -1014,14 +1010,16 @@ class MemoryStore:
         if not wanted:
             return {}
         rows = self._db.execute(
-            f'''SELECT f.id, f.slot, f.content FROM facts f
+            f'''SELECT f.id, f.slot, f.content, f.origin_kind FROM facts f
                 WHERE f.person_id = ? AND f.active = 1 AND f.superseded_by IS NULL
                   AND f.slot <> '' AND {_MARKED_FILTER_SQL}
                 ORDER BY f.id''',
             (person_id, int(exclude_marked)),
         ).fetchall()
         by_slot: dict[str, list[tuple[int, str]]] = {}
-        for row_id, slot, content in rows:
+        for row_id, slot, content, origin in rows:
+            if not fact_visible_in_stream(origin, stream_kind):
+                continue
             by_slot.setdefault(str(slot), []).append((int(row_id), str(content)))
         result: dict[int, tuple[str, list[tuple[int, str]]]] = {}
         for slot, members in by_slot.items():
@@ -1471,7 +1469,7 @@ class MemoryStore:
         :param stream_kind: 当前读取发生的会话类型；必填，漏传会让
             ``direct`` 事实无声地出现在群聊提示词里。
         :param private_in_group: ``conversation.private_facts_in_group`` 的当前值；
-            默认关闭，即群聊里挡下私聊来源的事实。
+            仅限转述授权使用，不放宽普通事实权限。
 
         :return: 按混合相关度降序排列的事实列表；无有效查询词时返回空列表。
 
@@ -2174,11 +2172,9 @@ class MemoryStore:
         :param person_id: 目标人物 ID。
         :param limit: 最多返回的事实数，默认值为 8。
         :param now: 可选当前 Unix 毫秒时间戳；省略时读取当前时钟。
-        :param stream_kind: 当前读取发生的会话类型；唯一例外是抽取去重清单
-            传旁路值 ``'all'``——清单的目的是去重不是输出，必须看到全部事实。
-        :param private_in_group: ``conversation.private_facts_in_group`` 的当前值。
-        :param exclude_marked: 为真时排除带「已被纠正」标记的事实，先于 ``limit``
-            截断；抽取去重清单不传，理由同 ``stream_kind='all'``。
+        :param stream_kind: 当前会话类型，抽取去重清单和回复使用相同的可见范围。
+        :param private_in_group: 保留旧调用参数，不放宽事实权限。
+        :param exclude_marked: 为真时在截断前排除已被纠正的事实。
         :return: 按留存度降序排列的事实列表。
         副作用：只读 facts 与 memory_feedback_results 表，不执行命中回补；有事实被
             可见性规则挡下时发出一条 ``memory_fact_scope_blocked`` 事件。
@@ -2195,7 +2191,7 @@ class MemoryStore:
         blocked = 0
         visible_rows = []
         for r in rows:
-            if stream_kind == SCOPE_ALL or fact_visible_in_stream(
+            if fact_visible_in_stream(
                 r[6], stream_kind, private_in_group=private_in_group,
             ):
                 visible_rows.append(r)

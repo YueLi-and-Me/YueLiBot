@@ -165,6 +165,11 @@ class KnowledgeHit:
     score: float
 
 
+# 全局可用的来源仅含主动导入的资料、版本说明以及明确出自群聊的抽取结果。
+# 老版自动抽取没有会话标记，不能由当前查询者的身份反推出原始来源。
+PUBLIC_KNOWLEDGE_SQL = "source IN ('import_center','migrate-m4','release_notes','fact_extract:group')"
+
+
 def search_knowledge(
     db: sqlite3.Connection,
     query: str,
@@ -172,6 +177,7 @@ def search_knowledge(
     *,
     query_embedding: bytes | None = None,
     vector_index: KnowledgeVectorIndex | None = None,
+    public_only: bool = False,
 ) -> list[KnowledgeHit]:
     """按 BM25 与 SQ8 稠密向量两路取候选、融合打分检索知识。
 
@@ -193,6 +199,7 @@ def search_knowledge(
         return []
     return knowledge_candidates(
         db, query, limit * 3, query_embedding=query_embedding, vector_index=vector_index,
+        public_only=public_only,
     )[:limit]
 
 
@@ -203,6 +210,7 @@ def knowledge_candidates(
     *,
     query_embedding: bytes | None = None,
     vector_index: KnowledgeVectorIndex | None = None,
+    public_only: bool = False,
 ) -> list[KnowledgeHit]:
     """取知识检索的整个候选池，按融合分降序、不截断。
 
@@ -238,13 +246,14 @@ def knowledge_candidates(
     match = match_query(query)
     if not match and query_embedding is None:
         return []
+    scope = f' AND {PUBLIC_KNOWLEDGE_SQL}' if public_only else ''
     lexical: dict[int, float] = {}
     contents: dict[int, str] = {}
     if match:
         for row in db.execute(
-            '''SELECT k.id, k.content, bm25(knowledge_fts) AS bm
+            f'''SELECT k.id, k.content, bm25(knowledge_fts) AS bm
                FROM knowledge_fts JOIN knowledge k ON k.id = knowledge_fts.rowid
-               WHERE knowledge_fts MATCH ?
+               WHERE knowledge_fts MATCH ?{scope}
                ORDER BY bm ASC LIMIT ?''',
             (match, per_channel),
         ):
@@ -261,7 +270,7 @@ def knowledge_candidates(
         if dense_only:
             placeholders = ','.join('?' * len(dense_only))
             for row in db.execute(
-                f'SELECT id, content FROM knowledge WHERE id IN ({placeholders})',
+                f'SELECT id, content FROM knowledge WHERE id IN ({placeholders}){scope}',
                 dense_only,
             ):
                 contents[int(row[0])] = row[1]

@@ -23,6 +23,7 @@ from src.core.agent.prompt import MemoryFactItem
 from src.core.agent.segmentation import split_into_bubbles
 from src.core.config.schema import TypingConfig
 from src.core.memory.store import MemoryStore, RecalledFact
+from src.core.platform_io.types import StreamKind
 from src.core.schedule.plan import DayPlan
 
 
@@ -31,6 +32,7 @@ def _facts_for_prompt(
     person_id: int,
     facts: Sequence[RecalledFact],
     *,
+    stream_kind: StreamKind = 'direct',
     exclude_marked: bool = False,
 ) -> list[MemoryFactItem]:
     """把召回事实组装成提示词条目，同槽冲突的整组标注并补齐缺失成员。
@@ -51,10 +53,12 @@ def _facts_for_prompt(
     副作用：只读 facts 与 memory_feedback_results 表。
     """
 
+    if stream_kind == 'group':
+        facts = memory.public_facts(facts)
     if not facts:
         return []
     groups = memory.slot_conflicts(
-        person_id, [fact.id for fact in facts], exclude_marked=exclude_marked,
+        person_id, [fact.id for fact in facts], stream_kind=stream_kind, exclude_marked=exclude_marked,
     )
     items = [
         MemoryFactItem(

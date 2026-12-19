@@ -115,8 +115,8 @@ class OneBot11Runner:
         self._capabilities: Set[str] = set()
         # (群号, QQ 号) -> 显示名；私聊用空群号。群名片按群独立，不能跨群复用。
         self._display_names: Dict[tuple[str, str], str] = {}
-        # 被引用消息 ID -> 已渲染的引用摘要，避免同一条消息被反复引用时重复查询。
-        self._quote_previews: Dict[str, str] = {}
+        # 会话和被引用消息 ID -> 已渲染的引用摘要，避免同一条消息被反复引用时重复查询。
+        self._quote_previews: Dict[Tuple[str, str, str], str] = {}
         # 消息 ID -> 该消息是否 Bot 自己发的。表情回应通知不携带目标消息的发送者，
         # 必须查一次协议端才能判断「回应是不是给 Bot 的」；同一条消息往往连着多个
         # 回应，缓存避免反复查询。
@@ -522,6 +522,7 @@ class OneBot11Runner:
         raw_segments: List[Any],
         self_id: str,
         self_name: str,
+        scope: Tuple[str, str],
     ) -> Dict[str, str]:
         """把消息里的引用段还原为「回复 某人：原文」摘要。
 
@@ -537,9 +538,9 @@ class OneBot11Runner:
         """
         previews: Dict[str, str] = {}
         for quoted_id in quoted_message_ids(raw_segments):
-            cached = self._quote_previews.get(quoted_id)
+            cached = self._quote_previews.get((*scope, quoted_id))
             if cached is None:
-                cached = await self._query_quote_preview(quoted_id, self_id, self_name)
+                cached = await self._query_quote_preview(quoted_id, self_id, self_name, scope)
             if cached:
                 previews[quoted_id] = cached
         return previews
@@ -549,6 +550,7 @@ class OneBot11Runner:
         quoted_id: str,
         self_id: str,
         self_name: str,
+        scope: Tuple[str, str],
     ) -> str:
         """向协议端取回被引用消息并渲染为单行摘要。
 
@@ -587,6 +589,16 @@ class OneBot11Runner:
         self._own_message_ids[quoted_id] = sender_id == self_id
         while len(self._own_message_ids) > RESOLUTION_CACHE_LIMIT:
             self._own_message_ids.pop(next(iter(self._own_message_ids)))
+        # 消息编号不能证明可见性。按实际返回的群号或私聊对端核对会话，
+        # 缺少归属的消息只保留引用占位，不把正文或私下称呼带进另一个会话。
+        group_id = _optional_text(data.get('group_id'))
+        if scope[0] == 'group':
+            if data.get('message_type') == 'private' or not group_id or group_id != scope[1]:
+                return ''
+        else:
+            peer = _optional_text(data.get('target_id')) if sender_id == self_id else sender_id
+            if group_id or data.get('message_type') == 'group' or not peer or peer != scope[1]:
+                return ''
         if sender_id == self_id:
             sender_name = self_name
         if not sender_name:
@@ -610,7 +622,7 @@ class OneBot11Runner:
             body = f'{body[:QUOTE_PREVIEW_LIMIT]}…'
 
         preview = f'回复 {sender_name}：{body}'
-        self._quote_previews[quoted_id] = preview
+        self._quote_previews[(*scope, quoted_id)] = preview
         while len(self._quote_previews) > RESOLUTION_CACHE_LIMIT:
             self._quote_previews.pop(next(iter(self._quote_previews)))
         return preview
@@ -1093,7 +1105,9 @@ class OneBot11Runner:
             # QQ 号和不含内容的引用占位符。两者都只在解析失败时退回原占位形态。
             raw_segments = payload.get('message')
             raw_segments = raw_segments if isinstance(raw_segments, list) else []
-            quote_previews = await self._resolve_quote_previews(raw_segments, self_id, self_name)
+            group_id = _optional_text(payload.get('group_id'))
+            scope = ('group', group_id) if group_id else ('direct', _optional_text(payload.get('user_id')))
+            quote_previews = await self._resolve_quote_previews(raw_segments, self_id, self_name, scope)
             # 「回复了她的消息」与提及、引用摘要同一层计算：摘要还原已把被引用消息
             # 的归属结论写进缓存，这里直接读缓存，不为归属判定多查一次 get_msg。
             replied_to_me = False

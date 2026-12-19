@@ -1,6 +1,6 @@
 """跨会话事实可见性（W7）。
 
-覆盖可见性矩阵、legacy 逐字节等价、入口必填参数、拦截事件与写入侧来源标记。
+覆盖可见性矩阵、旧数据隔离、入口必填参数、拦截事件与写入侧来源标记。
 判据：记忆的可见范围由它被听见的场合决定。
 """
 
@@ -28,21 +28,21 @@ NOW = 1_800_000_000_000
 class TestVisibilityMatrix:
     """★S-1：direct 不进群聊，开关打开后出现；其余场合全可见。"""
 
-    def test_direct_fact_hidden_in_group_until_switch(self):
+    def test_direct_fact_hidden_regardless_of_relay_switch(self):
         assert fact_visible_in_stream(ORIGIN_DIRECT, 'group') is False
-        assert fact_visible_in_stream(ORIGIN_DIRECT, 'group', private_in_group=True) is True
+        assert fact_visible_in_stream(ORIGIN_DIRECT, 'group', private_in_group=True) is False
 
     def test_direct_fact_visible_in_direct_and_desktop(self):
         assert fact_visible_in_stream(ORIGIN_DIRECT, 'direct') is True
         assert fact_visible_in_stream(ORIGIN_DIRECT, 'desktop') is True
 
-    def test_group_and_legacy_visible_everywhere(self):
+    def test_group_visible_everywhere_and_legacy_private(self):
         for stream_kind in ('group', 'direct', 'desktop'):
             assert fact_visible_in_stream(ORIGIN_GROUP, stream_kind) is True
-            assert fact_visible_in_stream(ORIGIN_LEGACY, stream_kind) is True
+            assert fact_visible_in_stream(ORIGIN_LEGACY, stream_kind) is (stream_kind != 'group')
 
     def test_unknown_origin_follows_legacy_behavior(self):
-        assert fact_visible_in_stream('???', 'group') is True
+        assert fact_visible_in_stream('???', 'group') is False
 
     def test_origin_mapping_for_write_side(self):
         assert origin_kind_for_stream('group') == ORIGIN_GROUP
@@ -82,19 +82,19 @@ class TestEntryPointsEnforceVisibility:
             OWNER_PERSON_ID, 8, NOW + 1, stream_kind='group',
         ) == []
 
-    def test_switch_reveals_direct_fact_in_group(self, db):
+    def test_switch_never_reveals_direct_fact_in_group(self, db):
         h = _RecallHarness(db)
         h.set_origin(ORIGIN_DIRECT)
 
-        assert h.store.recall_facts(
+        assert not h.store.recall_facts(
             OWNER_PERSON_ID, '咖啡', 6, NOW + 1,
             stream_kind='group', private_in_group=True,
         )
-        assert h.store.recall_facts_in_scope(
+        assert not h.store.recall_facts_in_scope(
             (OWNER_PERSON_ID,), '咖啡', 6, NOW + 1,
             stream_kind='group', private_in_group=True,
         )
-        assert h.store.top_facts(
+        assert not h.store.top_facts(
             OWNER_PERSON_ID, 8, NOW + 1,
             stream_kind='group', private_in_group=True,
         )
@@ -110,13 +110,8 @@ class TestEntryPointsEnforceVisibility:
             )
 
 
-class TestLegacyEquivalence:
-    """★S-2：legacy 行的可见性与改造前逐字节相同。
-
-    对照方式：同一库里放一条 legacy 行，用读取入口（带 stream_kind）取回的
-    结果与未上可见性时的既有行为——即「按查询命中、按词面分排序、截断到
-    limit」——完全一致。过滤开启前后 legacy 命中集合不变。
-    """
+class TestLegacyVisibility:
+    """旧行没有明确来源，群聊不读取。"""
 
     def test_legacy_rows_match_unfiltered_baseline(self, db):
         store = MemoryStore(db)
@@ -140,7 +135,10 @@ class TestLegacyEquivalence:
                 OWNER_PERSON_ID, 3, NOW + 1, stream_kind=stream_kind,
             )]
             assert recall == in_scope
-            assert sorted(top) == sorted(contents)
+            if stream_kind == 'group':
+                assert not top and not recall
+            else:
+                assert sorted(top) == sorted(contents)
 
 
 class TestBlockedTrace:
@@ -322,7 +320,7 @@ class TestWriteSideOrigin:
         assert row[0] == ORIGIN_GROUP
 
     @pytest.mark.asyncio
-    async def test_public_repeat_upgrades_direct_to_group(self, db):
+    async def test_public_repeat_never_relabels_private_text(self, db):
         store = MemoryStore(db)
         people = [Participant(external_id='10001', display_name='某人', person_id=OWNER_PERSON_ID)]
 
@@ -331,7 +329,7 @@ class TestWriteSideOrigin:
             [ExtractedFact('10001', '偏好', '他喜欢手冲咖啡')],
             people, db, NOW, origin_kind=ORIGIN_DIRECT,
         )
-        # 同一事实在群里被重说：add_fact 判定相似后强化旧行，来源升格为 group。
+        # 同一事实在群里被重说：add_fact 判定相似后强化旧行，来源仍为 direct。
         second = await persist_facts(
             store,
             [ExtractedFact('10001', '偏好', '他喜欢手冲咖啡')],
@@ -342,7 +340,7 @@ class TestWriteSideOrigin:
         row = db.execute(
             'SELECT origin_kind FROM facts WHERE id = ?', (first[0],)
         ).fetchone()
-        assert row[0] == ORIGIN_GROUP
+        assert row[0] == ORIGIN_DIRECT
 
     @pytest.mark.asyncio
     async def test_group_origin_never_downgrades(self, db):

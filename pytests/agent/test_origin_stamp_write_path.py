@@ -2,7 +2,7 @@
 
 来源标记曾是「落库后补写」的临时接线（_stamp_origin_kind + 批尾额外 commit），
 本文件钉住它收进 ``MemoryStore.add_fact`` 之后的形态：与正文同一事务、
-升格语义唯一、旧符号消失、生产路径永不落 legacy。
+来源不可变、旧符号消失、生产路径永不落 legacy。
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ class TestOriginStampSameTransaction:
 
 
 class TestOriginPromotionMatrix:
-    """★O-2：升格只有 direct→group 一个方向，legacy 与 group 永不改写。"""
+    """★O-2：强化不改变任何来源。"""
 
     def _seed(self, db, origin: str) -> MemoryStore:
         store = MemoryStore(db)
@@ -95,13 +95,13 @@ class TestOriginPromotionMatrix:
             NOW + 1,
         )
 
-    def test_direct_promoted_by_group_restatement(self, db):
+    def test_direct_preserved_on_group_restatement(self, db):
         store = self._seed(db, ORIGIN_DIRECT)
 
         result = self._reinforce(store, ORIGIN_GROUP)
 
-        assert _origin_of(db, result.fact_id) == ORIGIN_GROUP
-        assert result.origin_promoted is True
+        assert _origin_of(db, result.fact_id) == ORIGIN_DIRECT
+        assert result.origin_promoted is False
 
     @pytest.mark.parametrize('batch_origin', [ORIGIN_DIRECT, ORIGIN_LEGACY])
     def test_direct_kept_when_not_group_restatement(self, db, batch_origin):
@@ -132,8 +132,8 @@ class TestOriginPromotionMatrix:
         assert result.origin_promoted is False
 
     @pytest.mark.asyncio
-    async def test_group_restatement_promotes_through_persist_facts(self, db):
-        """端到端：私聊写入的 direct 事实在群聊重说后升格为 group。"""
+    async def test_group_restatement_preserves_source_through_persist_facts(self, db):
+        """端到端：私聊写入的 direct 事实在群聊重说后保持私有。"""
 
         store = MemoryStore(db)
         people = _people(store, db)
@@ -155,7 +155,7 @@ class TestOriginPromotionMatrix:
             origin_kind=ORIGIN_GROUP,
         )
 
-        assert _origin_of(db, written[0]) == ORIGIN_GROUP
+        assert _origin_of(db, written[0]) == ORIGIN_DIRECT
 
 
 class TestOldWiringRemoved:

@@ -46,7 +46,7 @@ def _vec(*values: float) -> bytes:
 
 def _knowledge(db, content: str, vector: bytes | None = None) -> int:
     """写入一条知识并按生产链路补齐原向量与 SQ8。"""
-    knowledge_id = add_knowledge(db, content, 'test', _NOW)
+    knowledge_id = add_knowledge(db, content, 'import_center', _NOW)
     if vector is not None:
         store_knowledge_vector_pair(db, knowledge_id, vector)
     return knowledge_id
@@ -361,3 +361,11 @@ async def test_cognitive_actions_resolve_vector_service_late(db, monkeypatch, tm
         assert await action._embed_query(f'{name} 检索词') == _vec(1.0, 0.0)
     assert vector.queries == ['consult 检索词', 'recall 检索词']
     assert isinstance(chat._tool_registry.resolve('consult').executor._action, ConsultAction)
+
+
+def test_public_dense_knowledge_excludes_private_nearest_neighbor(db) -> None:
+    private = add_knowledge(db, '私聊专属语义命中', 'fact_extract:direct', _NOW)
+    store_knowledge_vector_pair(db, private, _vec(1.0, 0.0))
+    public = _knowledge(db, '公开资料', _vec(0.9, 0.1))
+    hits = search_knowledge(db, '别的查询', 5, query_embedding=_vec(1.0, 0.0), public_only=True)
+    assert [hit.id for hit in hits] == [public]

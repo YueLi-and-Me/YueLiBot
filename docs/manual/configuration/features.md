@@ -90,7 +90,7 @@ surfaces = ["desktop"]
 关闭截图不等于停止前台程序信息采集；
 仅收紧出口也不等于停止采集或撤回已经发送的消息。
 需要停止全部桌面输入采集时，应关闭桌宠并退出外壳。
-群聊人物事实另受 `bot.toml` 的 `private_facts_in_group` 控制。
+`bot.toml` 的 `private_facts_in_group` 只控制明确授权的群聊转述回忆，私聊事实始终隔离。
 
 ## 向量混合召回
 

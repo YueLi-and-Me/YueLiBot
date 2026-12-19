@@ -609,8 +609,8 @@ class TestWebuiEvaluateReplaysTrace:
             'displaced_positive': 0,
         }]
 
-    def test_endpoint_passes_private_facts_in_group(self, db, tmp_path, monkeypatch):
-        """私聊来源事实在群聊里是否可见，按聊天服务的配置值重放。"""
+    def test_endpoint_replays_group_privacy_with_relay_enabled(self, db, tmp_path, monkeypatch):
+        """开启转述也不能重放群聊中的私聊事实。"""
 
         store = _make_store(db)
         _seed_stream(db, 101, 'group')
@@ -621,9 +621,10 @@ class TestWebuiEvaluateReplaysTrace:
             NOW,
         ).fact_id
         present = tuning.approximate_present_persons(store, 101, NOW)
+        # 构造升级前曾包含私聊事实的历史候选池。两种开关值都应报告这条旧命中已被移除。
         replay = tuning.replay_union_recall(
             store, present, self.CURRENT_TEXT, '', 6, NOW,
-            stream_kind='group', private_in_group=True,
+            stream_kind='direct',
         )
         _insert_retrieval_trace(
             db, turn_id=60, stream_id=101, at=NOW,
@@ -641,11 +642,10 @@ class TestWebuiEvaluateReplaysTrace:
             assert response.status_code == 200
             reports[allowed] = response.json()
 
-        assert reports[False]['displaced_positive_total'] == 1
-        assert reports[False]['reconcile_mismatched'] == 1
-        assert reports[True]['displaced_positive_total'] == 0
-        assert reports[True]['reconcile_mismatched'] == 0
-        assert reports[True]['ndcg_mean'] == 1.0
+        assert [fact.id for fact in replay] == [private]
+        for report in reports.values():
+            assert report['displaced_positive_total'] == 1
+            assert report['reconcile_mismatched'] == 1
 
 
 class TestTracedView:

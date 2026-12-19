@@ -206,12 +206,12 @@ async def test_group_recall_is_scoped_to_current_person_and_stream(
     )
     chat.memory.add_fact(
         current.person.id,
-        FactInput(content='m4isolation 当前说话人的事实'),
+        FactInput(origin_kind='group', content='m4isolation 当前说话人的事实'),
         NOW,
     )
     chat.memory.add_fact(
         other_person.person.id,
-        FactInput(content='m4isolation 另一人的事实'),
+        FactInput(origin_kind='group', content='m4isolation 另一人的事实'),
         NOW,
     )
     chat.memory.add_episode(

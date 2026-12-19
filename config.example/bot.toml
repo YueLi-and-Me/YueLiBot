@@ -59,7 +59,7 @@ fact_recall_limit = 10 # 每轮最多召回的事实记忆数量；0 表示不�
 recalled_episode_limit = 10 # 按当前输入相关性召回的情节数量。
 recent_episode_limit = 5 # 无论相关性如何都补充的最近情节数量。
 episode_context_limit = 8 # 去重后最终写入系统提示词的情节总上限。
-private_facts_in_group = false # 私聊里听到的人物事实能否出现在群聊提示词中；默认关闭，事实只在被听见的场合可见。
+private_facts_in_group = false # 仅允许在指定共同群回忆主人明确授权的单句转述，限转述人或当事人相关提问。普通私聊事实始终隔离。
 
 [conversation_agent] # Conversation 行动核心：设置哪些会话使用行动决策，以及何时开始回复。
 mode = "enabled" # off 沿用原有回复流程，shadow 只记录新决策，selected_streams 仅对指定会话启用，enabled 对所有候选会话启用。

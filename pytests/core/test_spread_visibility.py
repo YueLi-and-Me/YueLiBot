@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.core.agent.cognition import CognitiveRequest, RecallAction
+from src.core.agent.cognition import CognitiveRequest, ConsultAction, RecallAction
 from src.core.memory import association, tuning
 from src.core.memory.association import link_together, node_id
 from src.core.memory.knowledge import add_knowledge
@@ -99,7 +99,11 @@ class TestSpreadFactScope:
         assert '顺带想起来的' not in in_group.text
         assert in_group.hit_count == 1
 
-        # 同一构造换成私聊会话：direct 事实对私聊可见，扩散照常命中。
+        # 无关私聊也不能经联想看到另一人的私有事实。
+        outsider = await action.execute(_request(direct.id, 'direct'))
+        assert '大提琴' not in outsider.text
+        registry = StreamRegistry(db)
+        registry.link_identity(registry.owner_person(), 'qq', 'spread-visibility', '小林')
         in_direct = await action.execute(_request(direct.id, 'direct'))
         assert '大提琴' in in_direct.text
 
@@ -249,18 +253,20 @@ class TestBlockedAccounting:
 
 
 class TestSpreadKnowledgeUnfiltered:
-    """★S-5：知识层全局，扩散命中不受影响。"""
+    """★S-5：仅允许公共知识进入群聊联想。"""
 
     async def test_knowledge_hit_still_shown(self, db):
         store = MemoryStore(db)
         group, _direct = _streams(db)
         seed_id = _add_fact(db, store, '他喜欢手冲咖啡', ORIGIN_GROUP)
-        knowledge_id = add_knowledge(db, '手冲咖啡的水温通常在九十度上下', 'test', NOW)
+        knowledge_id = add_knowledge(db, '手冲咖啡的水温通常在九十度上下', 'import_center', NOW)
+        private_id = add_knowledge(db, '私密咖啡配方', 'fact_extract:direct', NOW)
+        link_together(db, [('fact', seed_id), ('knowledge', private_id)], NOW)
         link_together(db, [('fact', seed_id), ('knowledge', knowledge_id)], NOW)
 
         result = await _action(db, store).execute(_request(group.id, 'group'))
 
-        assert '水温' in result.text
+        assert '水温' in result.text and '私密咖啡配方' not in result.text
         # 条数与改造前一致：种子事实 1 条 + 知识扩散命中 1 条。
         assert result.hit_count == 2
 
@@ -430,3 +436,24 @@ class TestPendingRebuildEpisodeBlocked:
         result = await _action(db, store).execute(_request(group.id, 'group'))
 
         assert '周末烧烤' in result.text
+
+
+@pytest.mark.parametrize('reranked', [False, True])
+async def test_group_consult_only_sees_public_knowledge_before_rerank(db, reranked):
+    group, direct = _streams(db)
+    for source, text in [('fact_extract', '旧版咖啡地址'), ('fact_extract:direct', '私人咖啡配方'),
+                         ('fact_extract:group', '公开咖啡原理'), ('import_center', '进口咖啡种类')]:
+        add_knowledge(db, text, source, NOW)
+    db.commit()
+    seen = []
+
+    async def rerank(query, texts):
+        seen.extend(texts)
+        return [1.0] * len(texts)
+
+    action = ConsultAction(db, rerank=rerank if reranked else None)
+    result = await action.execute(_request(group.id, 'group'))
+    assert '公开咖啡原理' in result.text and '进口咖啡种类' in result.text
+    if reranked:
+        assert len(seen) == 2
+    assert '旧版' not in result.text and '私人' not in result.text

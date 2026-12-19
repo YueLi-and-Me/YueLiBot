@@ -287,7 +287,13 @@ def lookup_jargon(
     guarded = {name.strip().lower() for name in protected_names if name and name.strip()}
     rows = db.execute(
         '''SELECT id, term, meaning, hits, stream_id FROM jargon
-           WHERE status = 'confirmed' AND (stream_id = ? OR stream_id IS NULL)''',
+           WHERE status = 'confirmed' AND (stream_id = ? OR (stream_id IS NULL AND (
+               evidence_ids IS NULL OR CASE WHEN json_valid(evidence_ids) THEN NOT EXISTS (
+                 SELECT 1 FROM json_each(jargon.evidence_ids) e
+                 LEFT JOIN messages m ON m.id=e.value LEFT JOIN streams s ON s.id=m.stream_id
+                 WHERE s.kind IS NULL OR s.kind<>'group'
+               ) ELSE 0 END
+           )))''',
         (stream_id,),
     ).fetchall()
     matched: Dict[str, _Match] = {}

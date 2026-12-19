@@ -26,7 +26,6 @@ _REPORT = re.compile(
     r'(?P<who>[^，。！？\s]{2,32}?)(?P<verb>让我转告你|让我告诉你|让我带话|跟我说|对我说|说)'
     r'[，,:：]?\s*(?P<line>.+)'
 )
-_DAY = 86400000
 
 
 def _resolve(
@@ -293,14 +292,14 @@ def recall_relays(
     keywords = set(re.findall(r'[a-z0-9]{3,}', query[:512].casefold()))
     ranked: List[Tuple[int, int, str]] = []
     for subject, name, evidence, at, text, relayer, response, replied, nickname, card in rows:
-        # 以人物和主题共同排序。群里当事人刚回来时可接续，不能仅凭同名跨群复述。
+        # 当事人普通寒暄不能触发转述，只有话题重合或明确询问才提供给模型。
         overlap = len(terms.intersection(bigrams(text)))
         overlap += len(keywords.intersection(re.findall(r'[a-z0-9]{3,}', text.casefold())))
         # 已关联的事件跟随人物。群里只使用当前可见的姓名，避免暴露转发中独有的称呼。
         names = (card, nickname) if group else (name, nickname)
         mentioned = any(n and (n in query or (len(n) >= 2 and n[:2] in query)) for n in names)
-        recent = subject == context.person.id and now - at < _DAY
-        if not (overlap or mentioned or recent):
+        asking = any(word in query for word in ('传话', '传了', '传的', '转告', '转述', '带话', '说过', '说了', '传下去'))
+        if not (overlap or (mentioned and not group) or (asking and (mentioned or subject == context.person.id))):
             continue
         date = datetime.fromtimestamp(at / 1000).strftime('%Y-%m-%d')
         label = (card or nickname) if group else name
@@ -308,7 +307,10 @@ def recall_relays(
             label += f'（当前昵称为{nickname}）'
         if not label or label.isdecimal():
             label = '这位成员'
-        line = f'{date} {relayer}转述了{label}的话（{evidence}）：「{text}」'
+        detail = '（身份未核实）' if '未核实' in evidence else ''
+        if not group:
+            detail = f'（{evidence}）'
+        line = f'{date} {relayer}转述了{label}的话{detail}：「{text}」'
         if response:
             line += '。你当时回应：' + re.sub('<[^>]+>', '', response)[:140]
         elif replied:

@@ -155,6 +155,8 @@ def render_known_facts(
     store: MemoryStore,
     participants: Sequence[Participant],
     now: Optional[int] = None,
+    *,
+    stream_kind: str = 'direct',
 ) -> tuple[str, frozenset[int]]:
     """渲染在场者已经被记住的事实清单，并返回清单中出现过的事实 ID 集合。
 
@@ -176,11 +178,9 @@ def render_known_facts(
     lines: List[str] = []
     shown: set[int] = set()
     for person in participants:
-        # stream_kind 传旁路值 'all'：这份清单的用途是让模型比对去重、并按 #ID
-        # 声明取代，不是进提示词输出，必须看到全部事实，否则同一句私聊来源的事实
-        # 会因被可见性挡下而在清单里缺席，随后被当成新事实重复写入。
+        # 抽取结果还会写回知识库，去重清单也必须遵守当前会话的读取权限。
         for fact in store.top_facts(
-            person.person_id, KNOWN_FACT_PER_PERSON, now, stream_kind='all',
+            person.person_id, KNOWN_FACT_PER_PERSON, now, stream_kind=stream_kind,
         ):
             lines.append(f'  [{person.external_id}] #{fact.id} {fact.content}')
             shown.add(fact.id)
@@ -655,7 +655,7 @@ async def run_extraction(
     batch = store.messages_after(stream_id, cursor, batch_messages)
     if not batch:
         return None
-    known_facts, known_fact_ids = render_known_facts(store, participants, now)
+    known_facts, known_fact_ids = render_known_facts(store, participants, now, stream_kind=stream_kind)
     extraction = await extract_facts(
         provider,
         bot_name=bot_name,
@@ -685,6 +685,7 @@ async def run_extraction(
         db,
         extraction.knowledge,
         now,
+        source=f"{KNOWLEDGE_SOURCE}:{origin_kind_for_stream(stream_kind)}",
         embed_knowledge=embed_knowledge,
     )
     # 同批产出的事实与知识描述同一段时间内发生的事，是联想层两种建边时机中的

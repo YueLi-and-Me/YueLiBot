@@ -34,7 +34,7 @@ from src.core.memory.association import (
 )
 from src.core.memory.dense import KnowledgeVectorIndex
 from src.core.memory.knowledge import (
-    KnowledgeHit, knowledge_candidates, search_knowledge, touch_knowledge,
+    PUBLIC_KNOWLEDGE_SQL, KnowledgeHit, knowledge_candidates, search_knowledge, touch_knowledge,
 )
 from src.core.memory.scope import fact_visible_in_stream
 from src.core.memory.store import MemoryStore, RecalledEpisode, ScopedFact, StoredMessage
@@ -185,6 +185,18 @@ class _SpreadBlocked:
     pending_rebuild_episodes: int = 0
 
 
+def _public_only(db: sqlite3.Connection, stream_id: int, stream_kind: StreamKind) -> bool:
+    """只有主人自己的会话可以访问跨会话的私有知识和联想。"""
+    if stream_kind != 'direct':
+        return stream_kind != 'desktop'
+    return db.execute(
+        """SELECT 1 FROM streams s JOIN identities i
+           ON s.platform=i.platform AND s.external_id=i.external_id
+           JOIN persons p ON p.id=i.person_id
+           WHERE s.id=? AND s.kind='direct' AND p.kind='owner'""", (stream_id,),
+    ).fetchone() is None
+
+
 class RecallAction:
     """检索长期记忆：会话在场者的事实与该 stream 的情节。
 
@@ -300,14 +312,10 @@ class RecallAction:
            与 ``recall_episodes`` 的同名参数同口径——用户明确纠正过的情节不该
            换条通道回来。
 
-        ``knowledge`` 层全局且没有取代关系，两类规则都不适用，不过滤。指向行
-        已不存在的命中原样保留：那是数据已删，由 ``_describe_node`` 渲染为空串
-        处理，与读取侧规则是两回事。
-
-        同一条命中可能同时踩中多条判据，事实按「先取代、再纠正、后场合」、情节按
-        「先会话后重建」的固定顺序归因并只计一次，保证计数可复现。
-
-        批量取数：事实与情节各一次 IN 查询，不在循环里逐条查库。
+        知识和人物事实都可能从私聊提取，扩散到这些节点时也要核对来源。
+        同一命中可能同时满足多条判据，事实按取代、纠正、场合的顺序判定，
+        情节先查会话再查重建状态，每条只计一次。按节点类型批量取数，
+        避免在循环中逐条查库。已删除的事实与情节由 _describe_node 渲染为空串。
 
         :param hits: ``spread()`` 的原始命中。
         :param stream_id: 当前会话 ID。
@@ -316,6 +324,15 @@ class RecallAction:
         :raises sqlite3.Error: 查询失败。
         副作用：只读。
         """
+        public_only = _public_only(self._db, stream_id, stream_kind)
+        knowledge_ids = [hit.ref_id for hit in hits if hit.ref_kind == 'knowledge']
+        allowed_knowledge = set()
+        if public_only and knowledge_ids:
+            marks = ','.join('?' * len(knowledge_ids))
+            allowed_knowledge = {row[0] for row in self._db.execute(
+                f'SELECT id FROM knowledge WHERE id IN ({marks}) AND {PUBLIC_KNOWLEDGE_SQL}',
+                knowledge_ids,
+            )}
         fact_ids = [hit.ref_id for hit in hits if hit.ref_kind == 'fact']
         episode_ids = [hit.ref_id for hit in hits if hit.ref_kind == 'episode']
         fact_rows: dict[int, tuple[str, int | None, bool]] = {}
@@ -360,7 +377,7 @@ class RecallAction:
                         marked_facts += 1
                         continue
                     if not fact_visible_in_stream(
-                        origin_kind, stream_kind, private_in_group=self._private_in_group,
+                        origin_kind, 'group' if public_only else stream_kind, private_in_group=self._private_in_group,
                     ):
                         scope_facts += 1
                         continue
@@ -374,7 +391,8 @@ class RecallAction:
                     if needs_rebuild and self._exclude_pending_rebuild:
                         pending_rebuild_episodes += 1
                         continue
-            # knowledge 节点不过滤：知识层本来就是全局的。
+            elif hit.ref_kind == 'knowledge' and public_only and hit.ref_id not in allowed_knowledge:
+                continue
             visible.append(hit)
         return visible, _SpreadBlocked(
             scope_facts=scope_facts,
@@ -718,6 +736,7 @@ class ConsultAction:
                 search_knowledge, self._db, request.query, self._limit,
                 query_embedding=query_embedding,
                 vector_index=self._vector_index,
+                public_only=_public_only(self._db, request.stream_id, request.stream_kind),
             ))
         else:
             hits = await self._reranked(request, query_embedding, self._rerank)
@@ -751,6 +770,7 @@ class ConsultAction:
             knowledge_candidates, self._db, request.query, _RERANK_KNOWLEDGE_PER_CHANNEL,
             query_embedding=query_embedding,
             vector_index=self._vector_index,
+            public_only=_public_only(self._db, request.stream_id, request.stream_kind),
         ))
         # 与展示同一个截断长度：重排看到的就是模型将要读到的内容。
         scores = await rerank(

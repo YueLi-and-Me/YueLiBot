@@ -529,3 +529,14 @@ def test_itemized_prompt_carries_jargon_as_context_item(db) -> None:
 
     system, items = build_itemized_system_prompt(**kwargs)
     assert not [item for item in items if '这个群里的一些说法' in item]
+
+
+def test_global_jargon_cannot_reveal_private_or_missing_evidence(db) -> None:
+    _add_jargon(db, '星夜', '只在私聊中出现的释义')
+    _add_jargon(db, '同游', '来源已经丢失的释义')
+    _add_jargon(db, '观星', '公开释义')
+    db.execute("INSERT INTO messages(id,role,content,created_at,stream_id) VALUES (99,'user','私聊',1,1)")
+    db.execute("UPDATE jargon SET evidence_ids='[99]' WHERE term='星夜'")
+    db.execute("UPDATE jargon SET evidence_ids='[101]' WHERE term='同游'")
+    db.commit()
+    assert lookup_jargon(db, STREAM_ID, '星夜同游观星') == [('观星', '公开释义')]

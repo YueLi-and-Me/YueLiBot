@@ -457,8 +457,7 @@ class ConversationConfig(BaseModel):
     # 一条「他下周要考试」隔两小时才入库就已经错过了可用的窗口。
     fact_extract_trigger_messages: int = Field(default=32, ge=8, le=500)
     fact_extract_batch_messages: int = Field(default=12, ge=4, le=200)
-    # 私聊（含桌面端）听到的事实能否出现在群聊提示词里。事实的可见范围默认
-    # 由它被听见的场合决定：关着时私聊来源被挡下，打开是显式放宽。
+    # 仅允许在指定共同群回忆主人明确授权的单句转述，限转述人或当事人相关提问。普通私聊事实始终隔离。
     private_facts_in_group: bool = Field(default=False)
 
     @model_validator(mode='after')

@@ -309,6 +309,10 @@ class TestRecallTool:
         stream = store._db.execute(
             "INSERT INTO streams (platform, kind, external_id) VALUES ('qq', 'direct', 'mk-2')"
         ).lastrowid
+        db.execute(
+            "INSERT INTO identities (person_id,platform,external_id,display_name) VALUES (?,'qq','mk-2','小林')",
+            (OWNER_PERSON_ID,),
+        )
         emitted: list[tuple[str, dict]] = []
         monkeypatch.setattr(
             'src.core.agent.cognition.trace.emit',

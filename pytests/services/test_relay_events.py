@@ -4,10 +4,11 @@ from typing import Tuple
 import pytest
 import sqlite3
 
+from src.core.agent.fact_extract import Participant, render_known_facts
 from src.core.config.schema import Config
 from src.core.db.migrations.manager import run_migrations
 from src.core.memory.relay import recall_relays, remember_response
-from src.core.memory.store import MemoryStore
+from src.core.memory.store import FactInput, MemoryStore
 from src.core.platform_io.forward import ForwardMessagePart, ForwardMessageTree, ForwardNode
 from src.core.platform_io.registry import StreamRegistry
 from src.core.platform_io.types import ConversationContext, InboundMessage
@@ -140,7 +141,7 @@ def test_known_qq_survives_rename_without_creating_a_new_identity(db):
     _save(db, _forward(direct, '10002'))
     _save(db, InboundMessage(text='月下观星让我传下去', context=direct))
     hint = _recall(db, subject)
-    assert '月下观星' in hint and '按已登记的 QQ 号关联' in hint and '10002' not in hint
+    assert '月下观星' in hint and '按已登记的 QQ 号关联' in _recall(db, direct) and '关联' not in hint and '10002' not in hint
     assert registry.find_person_by_identity('qq', '10002').id == subject.person.id
 
 
@@ -343,3 +344,35 @@ def test_natural_confirmation_rejects_ambiguous_or_untrusted_text(db, case):
     _save(db, InboundMessage(text=text, context=direct, authored_text='' if case == '引用' else None))
     assert not db.execute('SELECT 1 FROM relay_confirmations').fetchone()
     assert not _recall(db, subject) and not _recall(db, owner)
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_group_prompt_and_extractor_never_receive_private_derivatives(db, enabled):
+    direct, owner, subject = _contacts(db)
+    stranger = StreamRegistry(db).resolve_inbound('qq', 'group', '20001', '10003', '访客', '', 3)
+    cfg = Config()
+    cfg.conversation.private_facts_in_group = enabled
+
+    async def emit(*args):
+        pass
+
+    chat = ChatService(db, None, None, None, emit, cfg=cfg)
+    _save(db, _forward(direct))
+    _save(db, InboundMessage(text='蓝莓让我传下去', context=direct))
+    _save(db, InboundMessage(text='流星雨的集合点', context=owner))
+    q = '小林和蓝莓说的流星雨，在哪集合？'
+    mid = _save(db, InboundMessage(text=q, context=stranger))
+    for origin, content in [('direct', '私密红杉木屋'), ('legacy', '旧版隐蔽山洞'), ('group', '流星雨在广场集合')]:
+        chat.memory.add_fact(owner.person.id, FactInput(content=content, slot='地点', origin_kind=origin), 10000)
+    db.execute('INSERT INTO person_profile(person_id,summary) VALUES (?,?)', (owner.person.id, '私密画像标记'))
+    db.commit()
+    participants = [Participant('10001', '小林', owner.person.id)]
+    known, ids = render_known_facts(chat.memory, participants, 11000, stream_kind='group')
+    assert len(ids) == 1 and '广场' in known
+    prepared = chat._prepare_turn_context(stranger, q, 11000, user_message_id_watermark=mid)
+    assert not prepared.relay_context
+    for decision in (True, False):
+        prompt = str(chat._render_prepared_context(prepared, decision_only=decision, record_retrieval_trace=False))
+        assert '广场' in prompt
+        assert all(secret not in prompt + known for secret in ('红杉木屋', '山洞', '私密画像标记', '明晚天台', '私下商量'))
+    assert not recall_relays(db, subject, '早上好', 11000, mid, private_in_group=True)
