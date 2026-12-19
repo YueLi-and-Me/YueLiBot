@@ -216,6 +216,14 @@ def record_relay(db: sqlite3.Connection, inbound: InboundMessage, message_id: in
                 )
             continue
         subject, evidence, source_name = match
+        # 已有关联的发言人只保留待确认的原名，正文仍从事件读取。这样普通转述文本
+        # 不能冒充刚刚收到的转发，同一记录有多个同名账号时也不能按称呼确认。
+        if (inbound.forward_messages and name and name == source_name and not name.isdecimal()
+                and len(accounts_by_name[name]) == 1):
+            db.execute(
+                """INSERT INTO relay_pending(message_id,source_name,excerpt,relay_line)
+                   VALUES (?,?,'','')""", (message_id, name),
+            )
         relay_line = _relay_line(lines) if inbound.forward_messages else ''
         if broadcast:
             relay_line = _public_text(broadcast['line'])

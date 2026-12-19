@@ -12,6 +12,17 @@ _CONFIRM = re.compile(
     r'(?:就是|是)(?:群里(?:的)?)?\s*(?:QQ(?:号)?\s*)?(?P<account>[1-9][0-9]{4,11})[。！!]?',
     re.IGNORECASE,
 )
+# 整句匹配，避免把反问、假设、引用以及否定句当成确认。
+_LABEL = r'[^，,。！!？?「」“”\s]{1,48}?'
+_GROUP = r'(?:咱们|我们)?群(?:里|中)(?:的|那个)?\s*'
+_NATURAL = re.compile(
+    rf'(?:上条|刚才)?转发(?:消息|记录)?(?:里|中)的?\s*(?P<name>{_LABEL})\s*'
+    rf'(?:就是|是)\s*{_GROUP}(?P<member>{_LABEL})[。！!]?'
+)
+_SAME = re.compile(
+    rf'(?:(?:刚才)?转发(?:里|中)的?(?P<name>{_LABEL})|[他她])(?:和|跟){_GROUP}'
+    rf'(?P<member>{_LABEL})(?:就是|是)同一个人[。！!]?'
+)
 _WINDOW = 300_000
 CONFIRMED = '转述人已确认当事人'
 RECOGNIZED = '按转述人此前确认的称呼关联'
@@ -56,11 +67,43 @@ def confirmed_people(
     return {row[0] for row in rows}
 
 
+def _matches(label: str, short: str) -> bool:
+    """简称至少两个字。完整名称和其他人的简称重合也算歧义。"""
+    return label == short or (len(short) >= 2 and label.startswith(short))
+
+
+def _by_name(
+    db: sqlite3.Connection, context: ConversationContext, source: int, match: re.Match[str],
+) -> Tuple[str, str] | None:
+    """只在紧邻的转发发言者和已登记的共同群成员之间寻找唯一对应。"""
+    name, member = match['name'], match['member']
+    if member.isdecimal() or member.endswith(('吗', '么', '吧', '嘛', '呢')):
+        return None
+    labels = [row[0] for row in db.execute(
+        'SELECT source_name FROM relay_pending WHERE message_id=?', (source,),
+    ) if not name or _matches(row[0], name)]
+    if len(labels) != 1:
+        return None
+    rows = db.execute(
+        """SELECT DISTINCT i.person_id,i.external_id,i.display_name,g.group_card FROM identities i
+           JOIN group_memberships g ON g.person_id=i.person_id
+           JOIN group_memberships r ON r.stream_id=g.stream_id AND r.person_id=?
+           JOIN streams s ON s.id=g.stream_id AND s.kind='group' AND s.platform='qq'
+           WHERE i.platform='qq' AND i.person_id<>r.person_id""",
+        (context.person.id,),
+    )
+    accounts = {account for _, account, nickname, card in rows
+                if _matches(nickname, member) or _matches(card, member)}
+    if len(accounts) != 1:
+        return None
+    return accounts.pop(), labels[0]
+
+
 def _confirm(
     db: sqlite3.Connection, context: ConversationContext, source: int, mid: int,
     account: str, name: str,
 ) -> None:
-    """用主人明确给出的完整账号消歧，不能改派有确定归属的原话。"""
+    """按已核对的完整账号复核共同群，不能改派有确定归属的原话。"""
     contacts = db.execute(
         """SELECT i.person_id, i.display_name, g.stream_id, g.group_card FROM identities i
            JOIN group_memberships g ON g.person_id=i.person_id
@@ -76,7 +119,7 @@ def _confirm(
     names = {name} if name else {nickname, card} - {''}
     pending = [row for row in db.execute(
         'SELECT source_name, excerpt, relay_line FROM relay_pending WHERE message_id=?', (source,),
-    ) if row[0] in names]
+    ) if row[0] in names and row[1]]
     events = db.execute(
         """SELECT subject_id, source_name FROM relay_events WHERE message_id=?
            AND relayer_id=? AND source_stream=?""", (source, context.person.id, context.stream.id),
@@ -113,11 +156,18 @@ def process_confirmation(
 ) -> None:
     """处理上一份转发的确认，待确认数据不能延续到无关会话或下一条消息。"""
     explicit = _CONFIRM.fullmatch(text)
-    if explicit or who.isdecimal():
+    natural = _NATURAL.fullmatch(text) or _SAME.fullmatch(text)
+    if explicit or natural or who.isdecimal():
         source = previous_source(db, context, mid, now)
         if source is not None:
-            account, name = (explicit['account'], explicit['name'].strip()) if explicit else (who, '')
-            _confirm(db, context, source, mid, account, name)
+            if explicit:
+                resolved = explicit['account'], explicit['name'].strip()
+            elif natural:
+                resolved = _by_name(db, context, source, natural)
+            else:
+                resolved = who, ''
+            if resolved:
+                _confirm(db, context, source, mid, *resolved)
     # 从少量待确认行反查主键，避免每条私聊都枚举整段历史。
     db.execute(
         """DELETE FROM relay_pending WHERE message_id<? AND EXISTS (

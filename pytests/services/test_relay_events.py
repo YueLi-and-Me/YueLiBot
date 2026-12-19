@@ -297,3 +297,49 @@ def test_recall_does_not_scan_unrelated_message_history(db):
         assert '流星雨' in _recall(db, subject, at=4000)
     finally:
         db.set_progress_handler(None, 0)
+
+
+@pytest.mark.parametrize('alias,text', [
+    ('晚风', '转发里的晚风就是群里的蓝莓'),
+    ('蓝莓同学', '转发里的蓝莓就是群里的蓝莓'),
+    ('蓝莓同学', '转发里的蓝莓同学和群里那个看星星是同一个人。'),
+    ('晚风', '她跟咱们群里的看星星是同一个人'),
+])
+def test_natural_confirmation_uses_unique_registered_member(db, alias, text):
+    direct, owner, subject = _contacts(db)
+    StreamRegistry(db).resolve_inbound('qq', 'group', '20001', '10002', '蓝莓同学', '看星星的人', 2)
+    _save(db, _masked(direct, alias))
+    proof = _save(db, InboundMessage(text=text, context=direct))
+    assert '转述人已确认' in _recall(db, direct)
+    assert not _recall(db, subject) and not _recall(db, owner)
+    _save(db, InboundMessage(text=f'{alias}让我传下去', context=direct))
+    assert '明晚看流星雨' in _recall(db, subject)
+    _save(db, _masked(direct, alias))
+    assert '此前确认' in _recall(db, direct)
+    MemoryStore(db).delete_message(direct.stream.id, proof)
+    assert not _recall(db, owner)
+
+
+@pytest.mark.parametrize('case', ['重名', '重复群', '反问', '否定', '引用', '干扰', '多人', '非转发', '冲突'])
+def test_natural_confirmation_rejects_ambiguous_or_untrusted_text(db, case):
+    direct, owner, subject = _contacts(db)
+    registry = StreamRegistry(db)
+    if case in ('重名', '冲突'):
+        registry.resolve_inbound('qq', 'group', '20001', '10003', '蓝莓酱' if case == '重名' else '晚风', '', 2)
+    if case == '重复群':
+        registry.resolve_inbound('qq', 'group', '20002', '10001', '小林', '', 2)
+        registry.resolve_inbound('qq', 'group', '20002', '10002', '蓝莓同学', '', 2)
+    incoming = _masked(direct, '晚风')
+    if case == '多人':
+        incoming = InboundMessage(text='[转发消息]', context=direct,
+                                  forward_messages=incoming.forward_messages + _masked(direct, '晚风同学').forward_messages)
+    if case == '非转发':
+        incoming = InboundMessage(text='蓝莓同学跟我说看流星雨', context=direct)
+    _save(db, incoming)
+    if case == '干扰':
+        _save(db, InboundMessage(text='你好', context=direct))
+    text = {'反问': '转发里的晚风就是群里的蓝莓吗？', '否定': '转发里的晚风不是群里的蓝莓',
+            '非转发': '她和群里的蓝莓是同一个人'}.get(case, '转发里的晚风就是群里的蓝莓')
+    _save(db, InboundMessage(text=text, context=direct, authored_text='' if case == '引用' else None))
+    assert not db.execute('SELECT 1 FROM relay_confirmations').fetchone()
+    assert not _recall(db, subject) and not _recall(db, owner)
