@@ -147,6 +147,11 @@ async def parse_forward_response(
     )
 
 
+def archive_messages(response: Mapping[str, Any]) -> List[Any]:
+    """协议端已经提供附件时不再下载原包，沿用原有的附件解析流程。"""
+    return [] if _attachments(response) else _response_messages(response)
+
+
 def _attachments(response: Mapping[str, Any]) -> Mapping[str, Any]:
     """仅接受当前响应内已解码的附带节点，禁止把文件名当作全局资源编号。"""
     data = response.get('data')
@@ -423,6 +428,7 @@ __all__ = [
     'FORWARD_LAYER_UNREADABLE_TEXT',
     'FORWARD_PREVIEW_MAX_CHARS',
     'ForwardStructureError',
+    'archive_messages',
     'NestedForwardResolver',
     'forward_tree_preview',
     'parse_forward_content',

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Tuple
 
-import json
-
+import gzip
 import httpx
+import json
 import pytest
+import zlib
 
 from src.core.api.http import PlatformInboundBody
 from src.core.platform_io.forward import forward_tree_from_payload, forward_tree_to_payload
@@ -21,6 +22,7 @@ from src.platforms.onebot11.config import (
 )
 from src.platforms.onebot11.events import QqInboundEvent
 from src.platforms.onebot11.forward import unreadable_forward_tree
+from src.platforms.onebot11.forward_archive import expand_archive
 from src.platforms.onebot11.runner import (
     OneBot11Runner,
     _mark_forward_unreadable,
@@ -451,3 +453,112 @@ async def test_runner_carries_nested_media_sources_without_extra_actions() -> No
     assert forward_tree_from_payload(body.forward_messages[0]) == (
         backend.events[0].forward_messages[0]
     )
+
+
+def _field(number: int, body: bytes) -> bytes:
+    length = len(body)
+    size = bytes([length]) if length < 128 else bytes([128 | (length & 127), length >> 7])
+    return bytes([number * 8 + 2]) + size + body
+
+
+def _card(name: str) -> str:
+    return f'<msg serviceID="35" m_resid="" m_fileName="{name}"><item><title>记录</title></item></msg>'
+
+
+def _wire_node(name: str, text: str = '', child: str = '') -> bytes:
+    header = _field(7, _field(6, name.encode()))
+    if child:
+        elem = _field(12, _field(1, b'\x01' + zlib.compress(_card(child).encode())))
+    else:
+        elem = _field(1, _field(1, text.encode()))
+    return _field(1, header) + _field(3, _field(1, _field(2, elem)))
+
+
+def _archive(*records: Tuple[str, bytes], resource: str = 'outer') -> str:
+    def block(name: str, node: bytes) -> bytes:
+        return _field(2, _field(1, name.encode()) + _field(2, _field(1, node)))
+
+    body = block('MultiMsg', _wire_node('甲', child='part-a'))
+    body += b''.join(block(name, node) for name, node in records)
+    return _field(1, _field(3, resource.encode()) + _field(4, gzip.compress(body))).hex()
+
+
+def _outer() -> List[Dict[str, Any]]:
+    return [{'sender': {'nickname': '甲'}, 'message': [
+        {'type': 'xml', 'data': {'data': _card('part-a'), 'resid': '35'}},
+    ]}]
+
+
+@pytest.mark.parametrize('inline', [False, True])
+async def test_first_receipt_reads_both_archive_levels_once(inline: bool) -> None:
+    """只有外层编号，两个子记录均无独立编号；整个测试不初始化聊天数据库。"""
+    data: Dict[str, Any] = {'id': 'outer'}
+    if inline:
+        data['content'] = _outer()
+    body = _archive(
+        ('part-b', _wire_node('丙', text='只存在于最内层的原文')),
+        ('part-a', _wire_node('乙', child='part-b')),
+    )
+    transport = _Transport(_payload(data), {'data': body}, {'outer': {'data': {'messages': _outer()}}})
+    backend = _Backend()
+    runner = OneBot11Runner(_document(), 1, '', transport=transport, backend=backend, read_forward_archive=True)
+    await runner._consume_protocol_events('13579', '月璃')
+    assert [a for a, _ in transport.actions] == ([] if inline else ['get_forward_msg']) + ['send_packet']
+    params = transport.actions[-1][1]
+    assert params['cmd'] == 'trpc.group.long_msg_interface.MsgService.SsoRecvLongMsg'
+    assert b'outer' in bytes.fromhex(params['data']) and b'part-' not in bytes.fromhex(params['data'])
+    root = backend.events[0].forward_messages[0]
+    saved = forward_tree_from_payload(forward_tree_to_payload(root))
+    middle = saved.nodes[0].parts[0].nested
+    assert middle is not None and middle.nodes[0].sender_name == '乙'
+    inner = middle.nodes[0].parts[0].nested
+    assert inner is not None and inner.nodes[0].sender_name == '丙'
+    assert inner.nodes[0].parts[0].text == '只存在于最内层的原文'
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+async def test_missing_archive_keeps_outer_preview_without_guessing(enabled: bool) -> None:
+    transport = _Transport(_payload({'id': 'outer'}), {'data': 'ff'}, {'outer': {'data': _outer()}})
+    backend = _Backend()
+    runner = OneBot11Runner(_document(), 1, '', transport=transport, backend=backend, read_forward_archive=enabled)
+    await runner._consume_protocol_events('13579', '月璃')
+    assert len(transport.actions) == 1 + int(enabled)
+    part = backend.events[0].forward_messages[0].nodes[0].parts[0]
+    assert part.kind == 'text' and '聊天记录卡片' in part.text
+
+
+@pytest.mark.parametrize('body,reason', [
+    (_archive(('part-a', _wire_node('人', '不能串包')), resource='another'), '编号与请求不符'),
+    (_archive(('part-a', b''), ('part-a', b'')), '重复'),
+    (_archive(('part-a', _wire_node('人', child='part-a'))), '循环'),
+    (_archive(('part-b', _wire_node('其他人', '不能跨包'))), '缺少 XML'),
+    ('0aff7f', '截断'),
+])
+def test_archive_is_scoped_and_bounded(body: str, reason: str) -> None:
+    with pytest.raises(ValueError, match=reason):
+        expand_archive(_outer(), 'outer', body)
+
+
+def test_inner_image_uses_only_same_package_and_fixed_media_host() -> None:
+    header = _field(8, _field(4, '群成员'.encode()))
+    path = b'/download?appid=10&fileid=sample&url=ignored'
+    paths = _field(1, _field(2, _field(1, path)))
+    common = b'\x08\x30' + _field(2, paths) + b'\x18\x0a'
+    # 图片属于第 53 号扩展，键的可变长编码为 aa 03。
+    element = b'\xaa\x03' + bytes([len(common)]) + common
+    record = _field(1, header) + _field(3, _field(1, _field(2, element)))
+    raw = _archive(('part-a', record))
+    prefix = 'https://multimedia.nt.qq.com.cn/download?'
+
+    def image(url: str) -> Dict[str, Any]:
+        messages = _outer()
+        messages[0]['message'].append({'type': 'image', 'data': {'url': url}})
+        child = expand_archive(messages, 'outer', raw)[0]['message'][0]['data']['content'][0]
+        assert child['sender']['nickname'] == '群成员'
+        return child['message'][0]
+
+    assert image(prefix + 'appid=10&rkey=sample')['data']['url'] == (
+        prefix + 'appid=10&fileid=sample&spec=0&rkey=sample'
+    )
+    for other in ('', prefix + 'appid=99&rkey=sample', 'https://example.invalid/download?appid=10&rkey=sample'):
+        assert image(other) == {'type': 'image', 'data': {}}

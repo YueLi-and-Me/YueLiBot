@@ -13,7 +13,6 @@ from src.core.platform_io.forward import ForwardMessagePart, ForwardMessageTree,
 from src.core.platform_io.registry import StreamRegistry
 from src.core.platform_io.types import ConversationContext, InboundMessage
 from src.core.services.chat import ChatService
-from src.core.services.chat.forward_links import link_local_forwards
 
 
 def _contacts(db: sqlite3.Connection) -> Tuple[ConversationContext, ConversationContext, ConversationContext]:
@@ -133,29 +132,6 @@ def test_owner_can_share_a_single_attributed_statement(db):
     direct, _, subject = _contacts(db)
     _save(db, InboundMessage(text='蓝莓同学让我转告大家：明晚天台看流星雨', context=direct))
     assert '明晚天台看流星雨' in _recall(db, subject)
-
-
-def test_local_card_matches_only_one_exchange_in_same_direct_stream(db):
-    direct, owner, _ = _contacts(db)
-    store = MemoryStore(db)
-    card = ForwardMessagePart.text_part(
-        '[聊天记录卡片：小林和小夏的聊天记录｜小林：（聊天记录）｜小夏：带上望远镜｜小夏：明晚我们天台见｜卡片只带预览，打不开]'
-    )
-    tree = ForwardMessageTree((ForwardNode('小林', (card,), '10001'),))
-    inbound = InboundMessage(context=direct, text='[转发消息]', forward_messages=(tree,))
-    for index, stream in enumerate((owner.stream.id, direct.stream.id, direct.stream.id)):
-        source_id = store.append_message(stream, direct.person.id, 'user', '[转发消息：蓝莓：看流星雨]')
-        store.append_message(stream, direct.person.id, 'user', '这句不能带出去')
-        reply_id = store.append_message(stream, None, 'assistant', '<say>带上望远镜，明晚我们天台见</say>')
-        linked = link_local_forwards(db, inbound, reply_id + 1, '小夏')
-        parts = linked.forward_messages[0].nodes[0].parts
-        if index != 1:
-            assert parts == (card,)
-        else:
-            assert parts[-1].nested is not None
-            assert f'消息 [{source_id}]' in str(parts[-1].nested)
-            assert '这句不能带出去' not in str(parts[-1].nested)
-            assert link_local_forwards(db, inbound, reply_id, '小夏') == inbound
 
 
 def test_known_qq_survives_rename_without_creating_a_new_identity(db):

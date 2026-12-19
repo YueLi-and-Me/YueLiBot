@@ -32,11 +32,12 @@ from .events import (
     parse_inbound_event,
 )
 from .forward import (
+    archive_messages,
     forward_tree_preview,
-    parse_forward_content,
     parse_forward_response,
     unreadable_forward_tree,
 )
+from .forward_archive import archive_request, expand_archive, needs_archive
 from .segments import (
     FORWARD_PLACEHOLDER,
     FORWARD_UNREADABLE_PLACEHOLDER,
@@ -82,6 +83,7 @@ class OneBot11Runner:
         backend: BackendClient | None = None,
         adapter_id: str = '',
         capability_probe: Callable[[], Awaitable[Iterable[str]]] | None = None,
+        read_forward_archive: bool = False,
     ) -> None:
         """创建 QQ 适配器运行器。
 
@@ -92,6 +94,7 @@ class OneBot11Runner:
             :class:`OneBot11Transport`，测试可传入替身。
         :param backend: 可选的主体客户端；为空时创建 :class:`BackendClient`。
         :param adapter_id: 上报能力时标注的插件标识；``capability_probe`` 为空时无意义。
+        :param read_forward_archive: 当前插件能否只读获取合并转发的压缩原包。
         :param capability_probe: 可选回调，返回协议端实测可用的能力名。在协议端与
             主体都连上、开始收发之前调用，结果由本运行器提交给主体——探测归插件、
             上报归运行器，是因为只有运行器持有主体客户端。**每次重连都会再调用
@@ -107,6 +110,7 @@ class OneBot11Runner:
         self._backend = backend or BackendClient(backend_port, token)
         self._adapter_id = adapter_id
         self._capability_probe = capability_probe
+        self._read_forward_archive = read_forward_archive
         self._connected_once = False
         self._capabilities: Set[str] = set()
         # (群号, QQ 号) -> 显示名；私聊用空群号。群名片按群独立，不能跨群复用。
@@ -746,14 +750,11 @@ class OneBot11Runner:
                 if inline_content is not None:
                     if not isinstance(inline_content, list):
                         raise ValueError('顶层合并转发的 data.content 必须是数组')
-                    roots.append(await parse_forward_content(
-                        inline_content,
-                        self._fetch_forward_response,
-                    ))
-                    continue
-                if not forward_id:
-                    raise ValueError('顶层合并转发缺少 data.id')
-                response = await self._fetch_forward_response(forward_id)
+                    response = await self._complete_forward_archive(forward_id, {'data': data})
+                else:
+                    if not forward_id:
+                        raise ValueError('顶层合并转发缺少 data.id')
+                    response = await self._fetch_forward_response(forward_id)
                 roots.append(await parse_forward_response(
                     response,
                     self._fetch_forward_response,
@@ -813,10 +814,34 @@ class OneBot11Runner:
         :raises ActionError: 协议端拒绝该动作。
         :raises asyncio.TimeoutError: 协议端在动作超时窗口内未响应。
         """
-        return await self._transport.call_action(
+        response = await self._transport.call_action(
             'get_forward_msg',
             {'message_id': forward_id},
         )
+        return await self._complete_forward_archive(forward_id, response)
+
+    async def _complete_forward_archive(
+        self, resource: str, response: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        """原包只在当前编号作用域内使用，不向主体暴露原始协议动作或数据。"""
+        if not resource or not self._read_forward_archive:
+            return response
+        messages = archive_messages(response)
+        if not messages or not needs_archive(messages):
+            return response
+        try:
+            packet = await self._transport.call_action('send_packet', archive_request(resource))
+            expanded = expand_archive(messages, resource, packet.get('data'))
+        except (ActionError, asyncio.TimeoutError, ValueError) as exc:
+            # 已取得的外层仍可读。记录真实失败，不猜测内层内容，也不记录带凭据的原包。
+            logger.warning(
+                '合并转发原包读取失败，保留外层和预览',
+                errorType=type(exc).__name__,
+                retcode=exc.response.get('retcode') if isinstance(exc, ActionError) else None,
+                reason=str(exc) if isinstance(exc, ValueError) else '协议动作未成功',
+            )
+            return response
+        return {'data': {'messages': expanded}}
 
     async def _resolve_image_source(self, source: str, file_name: str) -> str:
         """把单张 QQ CDN 图片来源解析为本地 ``file://`` 引用。
