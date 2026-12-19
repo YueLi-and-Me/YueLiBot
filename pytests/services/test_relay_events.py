@@ -156,3 +156,39 @@ def test_local_card_matches_only_one_exchange_in_same_direct_stream(db):
             assert f'消息 [{source_id}]' in str(parts[-1].nested)
             assert '这句不能带出去' not in str(parts[-1].nested)
             assert link_local_forwards(db, inbound, reply_id, '小夏') == inbound
+
+
+def test_known_qq_survives_rename_without_creating_a_new_identity(db):
+    direct, _, subject = _contacts(db)
+    registry = StreamRegistry(db)
+    registry.resolve_inbound('qq', 'group', '20001', '10002', '月下观星', '', 2)
+    _save(db, _forward(direct, '10002'))
+    _save(db, InboundMessage(text='月下观星让我传下去', context=direct))
+    hint = _recall(db, subject)
+    assert '月下观星' in hint and '按已登记的 QQ 号关联' in hint and '10002' not in hint
+    assert registry.find_person_by_identity('qq', '10002').id == subject.person.id
+
+
+def test_qq_disambiguates_same_name_but_never_redirects_conflicting_account(db):
+    direct, _, subject = _contacts(db)
+    registry = StreamRegistry(db)
+    other = registry.resolve_inbound('qq', 'group', '20001', '10003', '蓝莓同学', '', 2)
+    _save(db, _forward(direct, '10002'))
+    _save(db, InboundMessage(text='10002让我传下去', context=direct))
+    assert '流星雨' in _recall(db, subject) and not _recall(db, other)
+    registry.resolve_inbound('qq', 'group', '20001', '10003', '橙子', '', 3)
+    mid = _save(db, _forward(direct, '10003'))
+    assert not db.execute('SELECT 1 FROM relay_events WHERE message_id=?', (mid,)).fetchone()
+
+
+def test_reused_forward_id_does_not_assign_all_nodes_to_one_person(db):
+    direct, _, subject = _contacts(db)
+    member = StreamRegistry(db).resolve_inbound('qq', 'group', '20001', '10003', '小鹿', '', 2)
+    tree = ForwardMessageTree((
+        ForwardNode('蓝莓同学', (ForwardMessagePart.text_part('观星'),), '10002'),
+        ForwardNode('小鹿', (ForwardMessagePart.text_part('露营'),), '10002'),
+    ))
+    _save(db, InboundMessage(text='[转发消息]', context=direct, forward_messages=(tree,)))
+    result = db.execute('SELECT subject_id, excerpt, evidence FROM relay_events').fetchall()
+    assert {r[0]: r[1] for r in result} == {subject.person.id: '观星', member.person.id: '露营'}
+    assert all('未核实' in r[2] for r in result)

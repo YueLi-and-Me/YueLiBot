@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Sequence, Set, Tuple
 import re
 import sqlite3
 
@@ -30,25 +30,29 @@ _DAY = 86400000
 
 def _resolve(
     db: sqlite3.Connection, name: str, account: str, owner: int,
-) -> Tuple[int, str] | None:
-    """只匹配已有身份。未知账号允许形成弱关联，已知账号冲突或同名不能靠猜。"""
-    if not name or name.isdecimal():
+) -> Tuple[int, str, str] | None:
+    """先查登记的 QQ 号。名称只用来检测冲突或作弱关联，不据转发改写账号。"""
+    known = db.execute(
+        "SELECT person_id, display_name FROM identities WHERE platform='qq' AND external_id=?",
+        (account,),
+    ).fetchone() if account else None
+    if known and known[0] == owner:
         return None
+
     matches = {row[0] for row in db.execute(
         """SELECT person_id FROM identities WHERE platform='qq' AND display_name=?
            UNION SELECT g.person_id FROM group_memberships g JOIN streams s ON s.id=g.stream_id
            WHERE s.platform='qq' AND g.group_card=?""", (name, name),
-    )}
-    known = db.execute(
-        "SELECT person_id FROM identities WHERE platform='qq' AND external_id=?", (account,),
-    ).fetchone() if account else None
+    )} if name and not name.isdecimal() else set()
     if known:
-        if known[0] == owner or known[0] not in matches:
+        # 旧昵称、名片和只带编号的记录都可能出现在历史转发里。名称若明确指向
+        # 另一位已知成员，不能自动认成任何一方，更不能按昵称把两个账号合并。
+        if matches and known[0] not in matches:
             return None
-        return known[0], '账号与显示名一致'
+        return known[0], '按已登记的 QQ 号关联', name if matches else known[1]
     if len(matches) != 1 or owner in matches:
         return None
-    return next(iter(matches)), '仅按唯一显示名关联，身份未核实'
+    return next(iter(matches)), '仅按唯一显示名关联，身份未核实', name
 
 
 def _sources(
@@ -98,36 +102,47 @@ def _public_text(value: str) -> str:
 
 def _approve(
     db: sqlite3.Connection, context: ConversationContext, message_id: int, now: int, who: str,
+    *, previous_message: bool,
 ) -> None:
     """只有明确转述、唯一当事人和唯一共同群同时满足，才标记可回忆的一句。"""
     # 可以先发记录再补一句说明，中间若出现另一条用户消息则不能沿用旧授权。
-    previous = db.execute(
-        """SELECT id FROM messages WHERE stream_id=? AND id<? AND role='user'
-           AND created_at BETWEEN ? AND ? ORDER BY id DESC LIMIT 1""",
-        (context.stream.id, message_id, now - _WINDOW, now),
-    ).fetchone()
-    source = message_id if db.execute(
-        'SELECT 1 FROM relay_events WHERE message_id=?', (message_id,),
-    ).fetchone() else (previous[0] if previous else None)
+    source = message_id
+    if previous_message:
+        previous = db.execute(
+            """SELECT id FROM messages WHERE stream_id=? AND id<? AND role='user'
+               AND created_at BETWEEN ? AND ? ORDER BY id DESC LIMIT 1""",
+            (context.stream.id, message_id, now - _WINDOW, now),
+        ).fetchone()
+        if not previous:
+            return
+        source = previous[0]
     rows = db.execute(
         """SELECT e.subject_id, g.stream_id FROM relay_events e
            JOIN group_memberships g ON g.person_id=e.subject_id
            JOIN group_memberships r ON r.stream_id=g.stream_id AND r.person_id=e.relayer_id
            JOIN streams s ON s.id=g.stream_id AND s.platform='qq' AND s.kind='group'
-           WHERE e.message_id=? AND e.relayer_id=? AND e.source_stream=?
-             AND e.relay_line<>'' AND substr(e.source_name,1,length(?))=?""",
-        (source, context.person.id, context.stream.id, who, who),
+           JOIN identities i ON i.person_id=e.subject_id AND i.platform='qq'
+           WHERE e.message_id=:source AND e.relayer_id=:owner AND e.source_stream=:stream
+             AND e.relay_line<>''
+             AND (i.external_id=:who OR substr(e.source_name,1,length(:who))=:who
+                  OR substr(i.display_name,1,length(:who))=:who OR substr(g.group_card,1,length(:who))=:who)""",
+        dict(source=source, owner=context.person.id, stream=context.stream.id, who=who),
     ).fetchall()
     if len(rows) != 1:
         return
     subject, group = rows[0]
-    # 同一群里两人的昵称可能有相同前缀。简称不能替其中一人确认转述。
-    possible = db.execute(
-        """SELECT DISTINCT g.person_id FROM group_memberships g
-           JOIN identities i ON i.person_id=g.person_id AND i.platform='qq'
-           WHERE g.stream_id=? AND (substr(i.display_name,1,length(?))=?
-                 OR substr(g.group_card,1,length(?))=?)""", (group, who, who, who, who),
-    ).fetchall()
+    # 本人明确写出 QQ 号时按完整号码消歧。数字不能作为另一个账号的名称前缀。
+    if who.isdecimal():
+        possible = db.execute(
+            "SELECT person_id FROM identities WHERE platform='qq' AND external_id=?", (who,),
+        ).fetchall()
+    else:
+        possible = db.execute(
+            """SELECT DISTINCT g.person_id FROM group_memberships g
+               JOIN identities i ON i.person_id=g.person_id AND i.platform='qq'
+               WHERE g.stream_id=? AND (substr(i.display_name,1,length(?))=?
+                     OR substr(g.group_card,1,length(?))=?)""", (group, who, who, who, who),
+        ).fetchall()
     if {row[0] for row in possible} != {subject}:
         return
     db.execute(
@@ -149,15 +164,21 @@ def record_relay(db: sqlite3.Connection, inbound: InboundMessage, message_id: in
     broadcast = _BROADCAST.fullmatch(authored) if not inbound.forward_messages else None
     report = broadcast or _REPORT.fullmatch(authored)
     if report and not sources:
-        sources[(report['who'], '')] = [report['line'][:512]]
+        who = report['who']
+        sources[(who, who if who.isdecimal() else '')] = [report['line'][:512]]
+    # 同一份转发里同一个编号配了多个不同名字，不能用这个编号给所有人绑定身份。
+    names_by_account: Dict[str, Set[str]] = {}
+    for name, account in sources:
+        names_by_account.setdefault(account, set()).add(name)
     for (name, account), lines in sources.items():
         excerpt = ' / '.join(line for line in lines if line)[:360]
         if not excerpt:
             continue
-        match = _resolve(db, name, account, context.person.id)
+        unique_account = account if len(names_by_account[account]) == 1 else ''
+        match = _resolve(db, name, unique_account, context.person.id)
         if match is None:
             continue
-        subject, evidence = match
+        subject, evidence, source_name = match
         relay_line = _relay_line(lines) if inbound.forward_messages else ''
         if broadcast:
             relay_line = _public_text(broadcast['line'])
@@ -166,12 +187,15 @@ def record_relay(db: sqlite3.Connection, inbound: InboundMessage, message_id: in
                (message_id, subject_id, relayer_id, source_stream, source_name, evidence, excerpt, relay_line)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(message_id,subject_id) DO UPDATE SET relay_line=''""",
-            (message_id, subject, context.person.id, context.stream.id, name, evidence, excerpt,
+            (message_id, subject, context.person.id, context.stream.id, source_name, evidence, excerpt,
              relay_line),
         )
     directive = broadcast or _DIRECTIVE.fullmatch(authored)
     if directive:
-        _approve(db, context, message_id, now, directive['who'])
+        _approve(
+            db, context, message_id, now, directive['who'],
+            previous_message=not inbound.forward_messages and broadcast is None,
+        )
 
 
 def remember_response(
