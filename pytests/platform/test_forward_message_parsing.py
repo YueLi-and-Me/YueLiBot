@@ -645,3 +645,44 @@ def test_media_part_rejects_mixed_shapes() -> None:
         ForwardMessagePart(kind='image', text='[图片]', source='https://a', file='a.jpg')
     with pytest.raises(ValueError, match='视频片段不能携带 nested'):
         ForwardMessagePart(kind='video', text='[视频]', source='https://v', nested=leaf)
+
+
+def _card(resource: str = '') -> Dict[str, Any]:
+    xml = (
+        f'<msg serviceID="35" action="viewMultiMsg" m_resid="{resource}" m_fileName="内层" tSum="6">'
+        '<item><title>聊天记录</title><title>甲：预览</title><summary>查看3条转发消息</summary></item></msg>'
+    )
+    return {'type': 'xml', 'data': {'resid': 35, 'data': xml}}
+
+
+async def test_nested_xml_uses_scoped_attachment_and_preserves_sender() -> None:
+    root = _message('转述者', [_card()])
+    root['sender']['user_id'] = 1234
+    body = [_message('甲', [_card('子记录')])]
+    child = [_message('乙', [{'type': 'text', 'data': {'text': '原始正文'}}])]
+    resolver = _Resolver({'子记录': {'data': {'messages': child}}})
+    tree = await parse_forward_response(
+        {'data': {'messages': [root], 'attachments': {'内层': body}}}, resolver,
+    )
+    restored = forward_tree_from_payload(forward_tree_to_payload(tree))
+    assert restored.nodes[0].sender_external_id == '1234'
+    assert _only_nested(_only_nested(restored)).nodes[0].parts[0].text == '原始正文'
+    assert resolver.requested == ['子记录']
+
+
+async def test_xml_without_resource_never_uses_service_number() -> None:
+    resolver = _Resolver()
+    tree = await parse_forward_content([_message('甲', [_card()])], resolver)
+    text = tree.nodes[0].parts[0].text
+    assert not resolver.requested
+    assert '甲：预览' in text and '共 6 条' not in text
+
+
+async def test_xml_resolution_failure_preserves_preview_and_outer_nodes() -> None:
+    tree = await parse_forward_content(
+        [_message('甲', [_card('有效编号')]), _message('乙', [_card()])],
+        _Resolver({'有效编号': TimeoutError()}),
+    )
+    assert '读取失败' in tree.nodes[0].parts[0].text
+    assert '甲：预览' in tree.nodes[0].parts[0].text
+    assert len(tree.nodes) == 2

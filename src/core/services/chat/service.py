@@ -189,6 +189,7 @@ from .background import BackgroundTaskMixin
 from .capabilities import PlatformCapabilityMixin
 from .context_build import ContextBuildMixin
 from .follow_up import DirectFollowUpMixin
+from .forward_links import link_local_forwards
 from .gating import BatchGateMixin
 from .group_observe import GroupObservationMixin
 from .mind import MindLogMixin
@@ -1092,7 +1093,8 @@ class ChatService(
             source=inbound.context,
         )
         # 观察必须后于落库：它要拿与落库行一致的 message_id。
-        self._plugins.observe_inbound(stream_id, message_id, inbound)
+        observed = link_local_forwards(self._db, inbound, message_id, self._bot_display_name)
+        self._plugins.observe_inbound(stream_id, message_id, observed)
         image_task: asyncio.Task[str] | None = None
         if inbound.image_sources or inbound.emoji_sources:
             # 先以稳定占位符确认接收并返回；描述成功后后台回写同一行正文。

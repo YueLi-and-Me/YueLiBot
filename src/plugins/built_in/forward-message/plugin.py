@@ -759,7 +759,8 @@ _PLACEHOLDER_PATTERN = re.compile(r'\[[^\[\]]*\]')
 
 def _is_placeholder(text: str) -> bool:
     """判断一个文本片段是否整段都是方括号占位。"""
-    return _PLACEHOLDER_PATTERN.fullmatch(text) is not None
+    # 卡片预览中有可读对话，整层只有一张卡片时也要展示。
+    return not text.startswith('[聊天记录卡片：') and _PLACEHOLDER_PATTERN.fullmatch(text) is not None
 
 
 def _is_textless_layer(tree: ForwardMessageTree, kinds: FrozenSet[str]) -> bool:

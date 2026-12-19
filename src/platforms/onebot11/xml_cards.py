@@ -1,7 +1,7 @@
 """识别旧式「聊天记录」XML 卡片并渲染其自带预览，其余 XML 形态退回原占位符。
 
 旧式聊天记录卡片（根元素 ``msg``，且 ``serviceID="35"`` 或 ``action="viewMultiMsg"``）
-只携带标题与预览行，没有可再取一层的资源编号；不渲染出来，主体看到的就只有
+可能只携带标题与预览行，也可能携带可继续读取的资源编号；不渲染出来，主体看到的就只有
 ``[XML 消息]``，只能据此猜测卡片内容。本模块在消息段渲染阶段把卡片自带的标题与
 预览行读进正文，并明确标注卡片只带预览、打不开；其余 XML 形态一律退回
 ``[XML 消息]``，记一条 info 日志积累形态样本，不为没有样本的形态写解析。
@@ -24,9 +24,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any, Mapping, Tuple
 import re
-
 import xml.etree.ElementTree as ElementTree
 
 from src.core.logging.logger import get_logger
@@ -64,6 +63,11 @@ _COLON_PATTERN = re.compile(r'\s*:\s*')
 
 
 def render_xml_card(data: Mapping[str, Any]) -> str:
+    """仅渲染卡片预览。需要解析嵌套层时由转发解析器使用资源编号。"""
+    return parse_xml_card(data)[0]
+
+
+def parse_xml_card(data: Mapping[str, Any]) -> Tuple[str, str, str]:
     """把 ``xml`` 消息段的 ``data`` 渲染为占位文本，绝不抛异常。
 
     旧式聊天记录卡片渲染为完整占位文本；其余输入一律退回
@@ -71,7 +75,7 @@ def render_xml_card(data: Mapping[str, Any]) -> str:
 
     :param data: 消息段的对象型 ``data`` 字段；只读取其中的 ``data`` 子字段，
         其余键（含协议端错填的 ``resid``）不参与识别。
-    :return: 渲染文本。
+    :return: 渲染文本、独立资源编号、包内文件名。文件名仅用于当前包内匹配。
     副作用：
         按失败来源记日志：超过 16 KB 与解析失败各记一条 warning，带原因；
         解析成功但不是聊天记录卡片记一条 info，字段只含 ``serviceID``、
@@ -83,22 +87,22 @@ def render_xml_card(data: Mapping[str, Any]) -> str:
     raw = data.get('data')
     if not isinstance(raw, str) or not raw.strip():
         logger.warning('xml_card_parse_failed', reason='data.data 缺失或不是字符串')
-        return XML_CARD_PLACEHOLDER
+        return XML_CARD_PLACEHOLDER, '', ''
     lowered = raw.lower()
     if any(marker in lowered for marker in _REFUSED_DECLARATIONS):
-        return XML_CARD_PLACEHOLDER
+        return XML_CARD_PLACEHOLDER, '', ''
     actual_bytes = len(raw.encode('utf-8'))
     if actual_bytes > _MAX_XML_BYTES:
         logger.warning(
             'xml_card_too_large',
             reason=f'实际字节数={actual_bytes}；上限={_MAX_XML_BYTES}',
         )
-        return XML_CARD_PLACEHOLDER
+        return XML_CARD_PLACEHOLDER, '', ''
     try:
         root = ElementTree.fromstring(raw.encode('utf-8'))
     except Exception as exc:
         logger.warning('xml_card_parse_failed', reason=_failure_reason(exc))
-        return XML_CARD_PLACEHOLDER
+        return XML_CARD_PLACEHOLDER, '', ''
     service_id = _attribute(root, 'serviceID')
     action = _attribute(root, 'action')
     if root.tag != _CHAT_RECORD_ROOT_TAG or (
@@ -110,10 +114,10 @@ def render_xml_card(data: Mapping[str, Any]) -> str:
             action=action,
             brief=_attribute(root, 'brief'),
         )
-        return XML_CARD_PLACEHOLDER
+        return XML_CARD_PLACEHOLDER, '', ''
     if _attribute(root, 'm_resid'):
         logger.info('chat_record_card_with_resid')
-    return _render_chat_record(root)
+    return _render_chat_record(root), _attribute(root, 'm_resid'), _attribute(root, 'm_fileName')
 
 
 def is_chat_record_card_text(text: str) -> bool:
@@ -141,6 +145,11 @@ def _render_chat_record(root: ElementTree.Element) -> str:
     previews = [_cap_row(row) for row in rows[1:_MAX_PREVIEW_ROWS + 1]]
     pieces = [row for row in (title, *previews) if row]
     t_sum = _positive_int(_attribute(root, 'tSum'))
+    # 卡片的内部计数与按钮展示的消息数可能不同。冲突时不把内部计数当作消息数。
+    summary = root.findtext('.//summary', '').strip()
+    count = re.fullmatch(r'查看\s*(\d+)\s*条(?:转发)?消息', summary)
+    if count and _positive_int(count[1]) != t_sum:
+        t_sum = None
     tail = f'共 {t_sum} 条，{_CARD_PREVIEW_TAIL}' if t_sum else _CARD_PREVIEW_TAIL
     pieces.append(tail)
     return f'{CHAT_RECORD_CARD_PREFIX}{"｜".join(pieces)}{_CHAT_RECORD_CARD_SUFFIX}'

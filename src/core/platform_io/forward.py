@@ -112,9 +112,13 @@ class ForwardNode:
 
     sender_name: str
     parts: Tuple[ForwardMessagePart, ...]
+    # 转发包可能匿名化、复用编号。只作为同平台的消息来源线索，禁止据此注册身份。
+    sender_external_id: str = ''
 
     def __post_init__(self) -> None:
         """拒绝无法辨认发送者或没有任何可读内容的节点。"""
+        if not isinstance(self.sender_external_id, str) or len(self.sender_external_id) > 128:
+            raise ValueError('合并转发节点的发送者编号不合法')
         if not self.sender_name.strip():
             raise ValueError('合并转发节点的发送者不能为空')
         if not self.parts:
@@ -158,7 +162,10 @@ def forward_tree_to_payload(tree: ForwardMessageTree) -> Dict[str, Any]:
                 'kind': 'forward',
                 'nested': forward_tree_to_payload(part.nested),
             })
-        nodes.append({'senderName': node.sender_name, 'parts': parts})
+        payload: Dict[str, Any] = {'senderName': node.sender_name, 'parts': parts}
+        if node.sender_external_id:
+            payload['senderExternalId'] = node.sender_external_id
+        nodes.append(payload)
     return {'nodes': nodes}
 
 
@@ -177,7 +184,7 @@ def forward_tree_from_payload(payload: Mapping[str, Any]) -> ForwardMessageTree:
     for node_index, raw_node in enumerate(raw_nodes):
         if not isinstance(raw_node, Mapping):
             raise ValueError(f'合并转发第 {node_index + 1} 个节点必须是对象')
-        _reject_unknown_keys(raw_node, {'senderName', 'parts'}, '合并转发节点')
+        _reject_unknown_keys(raw_node, {'senderName', 'senderExternalId', 'parts'}, '合并转发节点')
         sender_name = raw_node.get('senderName')
         if not isinstance(sender_name, str) or not sender_name.strip():
             raise ValueError(f'合并转发第 {node_index + 1} 个节点缺少发送者')
@@ -190,7 +197,10 @@ def forward_tree_from_payload(payload: Mapping[str, Any]) -> ForwardMessageTree:
             _part_from_payload(raw_part, node_index, part_index)
             for part_index, raw_part in enumerate(raw_parts)
         )
-        nodes.append(ForwardNode(sender_name=sender_name.strip(), parts=parts))
+        nodes.append(ForwardNode(
+            sender_name=sender_name.strip(), parts=parts,
+            sender_external_id=raw_node.get('senderExternalId', ''),
+        ))
     return ForwardMessageTree(nodes=tuple(nodes))
 
 

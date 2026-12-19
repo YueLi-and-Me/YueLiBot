@@ -37,7 +37,7 @@ from .segments import (
     segment_to_text,
     video_segment_source,
 )
-from .xml_cards import is_chat_record_card_text
+from .xml_cards import is_chat_record_card_text, parse_xml_card
 
 
 logger = get_logger(__name__)
@@ -142,13 +142,28 @@ async def parse_forward_response(
     :raises ValueError: 响应形状无法识别、节点数组为空，或存在节点结构错误；
         嵌套层补取失败不在此列，已在解析器内降级为文本片段。
     """
-    return await parse_forward_content(_response_messages(response), resolve_nested)
+    return await parse_forward_content(
+        _response_messages(response), resolve_nested, attachments=_attachments(response),
+    )
+
+
+def _attachments(response: Mapping[str, Any]) -> Mapping[str, Any]:
+    """仅接受当前响应内已解码的附带节点，禁止把文件名当作全局资源编号。"""
+    data = response.get('data')
+    if isinstance(data, Mapping) and 'attachments' in data:
+        attachments = data['attachments']
+        if not isinstance(attachments, Mapping):
+            raise ValueError('合并转发附带记录必须按文件名索引')
+        return attachments
+    return {}
 
 
 async def parse_forward_content(
     messages: List[Any],
     resolve_nested: NestedForwardResolver,
     ancestor_ids: Tuple[str, ...] = (),
+    *,
+    attachments: Mapping[str, Any] | None = None,
 ) -> ForwardMessageTree:
     """递归解析一层转发节点，嵌套层数由实际协议数据决定。
 
@@ -156,11 +171,14 @@ async def parse_forward_content(
     :param resolve_nested: 未内联嵌套层的取内容解析器。
     :param ancestor_ids: 当前解析路径上已按编号取过的祖先资源编号，用于断开
         自引用；调用方无需传入。
+    :param attachments: 仅当前转发包内可用的文件名与已解码消息数组。
     :return: 该层及其全部嵌套层级的消息树。
     :raises ValueError: 节点结构不完整、没有可读内容，或嵌套段出现结构错误
         （资源编号循环引用、既无 content 又无 id）；嵌套层补取失败不在此列，
         已降级为文本片段。
     """
+    if attachments is None:
+        attachments = {}
     if not isinstance(messages, list):
         raise ValueError('合并转发内容必须是数组')
     if not messages:
@@ -183,11 +201,30 @@ async def parse_forward_content(
                     f'合并转发第 {node_index + 1} 个节点的第 '
                     f'{segment_index + 1} 个消息段必须是对象'
                 )
+            if segment.get('type') == 'xml' and isinstance(segment.get('data'), Mapping):
+                preview, resource, filename = parse_xml_card(segment['data'])
+                if filename and filename in attachments:
+                    # 同包内联记录以文件名关联。沿当前路径移除已用附件，避免循环引用。
+                    nested = await parse_forward_content(
+                        attachments[filename], resolve_nested, ancestor_ids,
+                        attachments={k: v for k, v in attachments.items() if k != filename},
+                    )
+                    parts.append(ForwardMessagePart.forward_part(nested))
+                elif resource:
+                    part = await _parse_nested(
+                        {'id': resource}, resolve_nested, ancestor_ids, attachments,
+                    )
+                    if part.kind == 'text':
+                        part = ForwardMessagePart.text_part(f'{part.text}{preview}')
+                    parts.append(part)
+                else:
+                    parts.append(ForwardMessagePart.text_part(preview))
+                continue
             if segment.get('type') == 'forward':
                 data = segment.get('data')
                 if not isinstance(data, Mapping):
                     raise ValueError('嵌套合并转发缺少对象类型的 data')
-                parts.append(await _parse_nested(data, resolve_nested, ancestor_ids))
+                parts.append(await _parse_nested(data, resolve_nested, ancestor_ids, attachments))
                 continue
             media = _media_part(segment)
             if media is not None:
@@ -198,7 +235,11 @@ async def parse_forward_content(
                 parts.append(ForwardMessagePart.text_part(text))
         if not parts:
             raise ValueError(f'合并转发第 {node_index + 1} 个节点没有可读内容')
-        nodes.append(ForwardNode(sender_name=sender_name, parts=tuple(parts)))
+        sender_id = message['sender'].get('user_id')
+        nodes.append(ForwardNode(
+            sender_name=sender_name, parts=tuple(parts),
+            sender_external_id=str(sender_id).strip() if sender_id is not None else '',
+        ))
     return ForwardMessageTree(nodes=tuple(nodes))
 
 
@@ -206,6 +247,7 @@ async def _parse_nested(
     data: Mapping[str, Any],
     resolve_nested: NestedForwardResolver,
     ancestor_ids: Tuple[str, ...],
+    attachments: Mapping[str, Any],
 ) -> ForwardMessagePart:
     """解析一个嵌套转发段，返回嵌套树片段或降级后的文本片段。
 
@@ -226,7 +268,7 @@ async def _parse_nested(
         # 其结构错误不走降级——降级吸收的是协议端往返的失败，本地数据
         # 损坏应当上抛让根级按失败根处理，而不是被静默改写成文本。
         return ForwardMessagePart.forward_part(await parse_forward_content(
-            content, resolve_nested, ancestor_ids,
+            content, resolve_nested, ancestor_ids, attachments=attachments,
         ))
     forward_id = str(data.get('id') or '').strip()
     if not forward_id:
@@ -258,7 +300,7 @@ async def _parse_nested(
         tree = await parse_forward_content(
             _response_messages(response),
             resolve_nested,
-            (*ancestor_ids, forward_id),
+            (*ancestor_ids, forward_id), attachments=_attachments(response),
         )
     except ForwardStructureError:
         # 更深层的结构错误同样不可降级，穿过本层的捕获继续上抛。
