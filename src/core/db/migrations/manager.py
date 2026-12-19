@@ -31,7 +31,7 @@ from src.core.logging.logger import get_logger
 
 logger = get_logger(__name__)
 
-CURRENT_VERSION = 37  # 当前 schema 版本：表达学习三列与学习游标回填
+CURRENT_VERSION = 38  # 当前 schema 版本：转述事件的人物关联和可见范围
 
 
 def load_migration_registry() -> Dict[int, MigrationFn]:
@@ -79,6 +79,7 @@ def load_migration_registry() -> Dict[int, MigrationFn]:
         v34_to_v35,
         v35_to_v36,
         v36_to_v37,
+        v37_to_v38,
     )
 
     return get_registry()

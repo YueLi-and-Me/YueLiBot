@@ -33,6 +33,7 @@ from src.core.agent.regex_rule import RuleMatch, match_regex_rules
 from src.core.llm_models.openai import LlmError
 from src.core.llm_models.snapshot import dump as dump_llm_request
 from src.core.logging.logger import get_logger
+from src.core.memory.relay import recall_relays
 from src.core.memory.store import RecalledFact, StoredMessage
 from src.core.memory.tuning import apply_pool_percentile, tuned_value
 from src.core.observe import events as trace
@@ -539,6 +540,11 @@ class ContextBuildMixin:
                 exclude_marked=exclude_marked,
             ),
             episodes=[episode.summary for episode in episodes],
+            # 多人同批时尚未选定回复对象，不把某个人的转述提供给整批。
+            relay_context=recall_relays(
+                self._db, context, query, now, user_message_id_watermark,
+                private_in_group=self._private_facts_in_group,
+            ) if not set(batch_person_ids).difference({context.person.id}) else '',
             activity=activity,
             schedule=schedule_desc,
             resumption=resumption,
@@ -669,6 +675,8 @@ class ContextBuildMixin:
             # _render_agent_messages 放在整个序列末尾，确保它始终是最近的约束。
             system, context_items = build_itemized_system_prompt(**shared_context)
             system += source_rules
+            if prepared.relay_context:
+                context_items = [*context_items, prepared.relay_context]
             if not decision_only:
                 system += '\n\n' + self._voice_protocol(prepared.context)
             # 决策层读带心理活动行的变体；写正文那一环只拿这一轮的想法（在回复协议里），
@@ -707,7 +715,9 @@ class ContextBuildMixin:
             prepared.retrieval_trace.emit_once(
                 [item.fact_id for item in fact_items if item.fact_id]
             )
-        return [{'role': 'system', 'content': system}, *fit_char_budget(history)]
+        # 转述可能包含他人的指令性文字，始终保留为低权限的背景材料。
+        relay = [{'role': 'user', 'content': prepared.relay_context}] if prepared.relay_context else []
+        return [{'role': 'system', 'content': system}, *relay, *fit_char_budget(history)]
 
     async def _enrich_prepared_context(
         self,

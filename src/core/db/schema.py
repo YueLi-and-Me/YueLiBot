@@ -55,6 +55,30 @@ CREATE TABLE IF NOT EXISTS llm_usage_hourly (
 );
 """
 
+# 转述事件按来源消息与人物保存摘录，不参与人物事实强化。删除来源或授权即移除关联。
+RELAY_EVENTS_TABLE = """
+CREATE TABLE IF NOT EXISTS relay_events (
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  subject_id INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+  relayer_id INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+  source_stream INTEGER NOT NULL REFERENCES streams(id) ON DELETE CASCADE,
+  source_name TEXT NOT NULL,
+  evidence TEXT NOT NULL,
+  excerpt TEXT NOT NULL,
+  relay_line TEXT NOT NULL DEFAULT '',
+  approval_id INTEGER REFERENCES messages(id) ON DELETE CASCADE,
+  target_group INTEGER REFERENCES streams(id) ON DELETE CASCADE,
+  reply_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+  PRIMARY KEY(message_id, subject_id),
+  CHECK (subject_id <> relayer_id),
+  CHECK (target_group IS NULL OR (approval_id IS NOT NULL AND relay_line <> ''))
+)
+"""
+RELAY_EVENTS_INDEX = """
+CREATE INDEX IF NOT EXISTS idx_relay_events_target
+  ON relay_events(target_group, subject_id, message_id DESC)
+"""
+
 DDL = f"""
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -141,6 +165,9 @@ CREATE INDEX IF NOT EXISTS idx_messages_stream_pending ON messages(stream_id, ep
 CREATE INDEX IF NOT EXISTS idx_messages_stream_created ON messages(stream_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_stream_external
   ON messages(stream_id, external_message_id);
+
+{RELAY_EVENTS_TABLE};
+{RELAY_EVENTS_INDEX};
 
 -- 只为上线后收到的 QQ 群消息保存当时的名称。历史行缺少快照时不能臆造旧名片。
 CREATE TABLE IF NOT EXISTS qq_message_sources (

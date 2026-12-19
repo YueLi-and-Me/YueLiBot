@@ -119,6 +119,7 @@ from src.core.mcp.manager import McpManager
 from src.core.llm_models.openai import LlmError
 from src.core.llm_models.protocol import LlmProvider
 from src.core.llm_models.snapshot import bind_render_params, dump as dump_llm_request
+from src.core.memory.relay import remember_response
 from src.core.memory.tuning import tuned_value
 from src.core.memory.store import (
     MemoryStore,
@@ -1091,6 +1092,7 @@ class ChatService(
             accepted_at,
             inbound.external_message_id,
             source=inbound.context,
+            inbound=inbound,
         )
         # 观察必须后于落库：它要拿与落库行一致的 message_id。
         observed = link_local_forwards(self._db, inbound, message_id, self._bot_display_name)
@@ -3858,8 +3860,7 @@ class ChatService(
             )
             + _emoji_history_markup(sink.emoji_items)
         )
-        if visible_markup:
-            self._record_assistant_reply(context, turn, visible_markup)
+        response_id = self._record_assistant_reply(context, turn, visible_markup)
         render_turn(
             turn,
             sender['senderLabel'],
@@ -3904,6 +3905,8 @@ class ChatService(
                 )
                 trace.emit('action_decision', **delivery_event.to_dict())
                 raise
+        if response_id is not None:
+            remember_response(self._db, context, outcome.decision.target_message_ids, response_id)
         self._mark_stage(
             context, REPLIED, f'{len(raw_text)} 字', turn_id=turn,
         )

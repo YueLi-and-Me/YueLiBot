@@ -72,6 +72,7 @@ class GroupObservationMixin:
             current_time(),
             inbound.external_message_id,
             source=context,
+            inbound=inbound,
         )
         self._plugins.observe_inbound(context.stream.id, message_id, inbound)
         if inbound.image_sources or inbound.emoji_sources:

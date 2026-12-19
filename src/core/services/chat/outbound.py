@@ -164,15 +164,16 @@ class OutboundDispatchMixin:
         sink.say_voices.append(head.delivery == 'voice')
         return [*pending, event]
 
-    def _record_assistant_reply(self, context: ConversationContext, turn: int, markup: str) -> None:
+    def _record_assistant_reply(self, context: ConversationContext, turn: int, markup: str) -> int | None:
         """保存通过护栏的正文，并在现有账本建立消息与回合的明确关联。"""
         if not markup:
-            return
+            return None
         message_id = self.memory.append_message(context.stream.id, None, 'assistant', markup)
         trace.emit(
             'assistant_reply_recorded', streamId=context.stream.id,
             turnId=turn, messageId=message_id,
         )
+        return message_id
 
     async def _finish_empty_reply(self, context: ConversationContext, turn: int) -> None:
         """没有可投递正文或表情时正常收束，不补台词，也不打开已回复的追问窗口。"""

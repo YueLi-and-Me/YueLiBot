@@ -24,6 +24,7 @@ from .dense import (
     cosine_scores, fused_relevance, q8_cosine, q8_matrix, query_unit_vector, top_k,
 )
 from .quantize import quantize
+from .relay import record_relay
 from .similarity import exact_key, is_same_fact
 from .scope import (
     ORIGIN_DIRECT, ORIGIN_GROUP, ORIGIN_LEGACY, SCOPE_ALL, fact_visible_in_stream,
@@ -31,7 +32,7 @@ from .scope import (
 from .tokenize import index_tokens, match_query, words
 from .tuning import blend_score
 
-from src.core.platform_io.types import ConversationContext
+from src.core.platform_io.types import ConversationContext, InboundMessage
 from src.core.runtime.clock import now as current_time
 from src.core.db.schema import DDL, SCHEMA_VERSION, SEED
 from src.core.observe import events as trace
@@ -319,6 +320,7 @@ class MemoryStore:
         external_message_id: str | None = None,
         *,
         source: ConversationContext | None = None,
+        inbound: InboundMessage | None = None,
     ) -> int:
         """向指定 stream 的 L1 工作记忆追加一条消息。
 
@@ -329,6 +331,7 @@ class MemoryStore:
         :param now: 可选创建时间戳；省略时读取当前毫秒时钟。
         :param external_message_id: 可选的平台原生消息编号；出站引用回复据此把
             内部消息 ID 还原成平台编号。桌面等无编号通道传 ``None``。
+        :param inbound: 原始消息中的转发树与本人撰写的文字，按消息编号关联转述事件。
         :param source: 入站消息的原始上下文，用于同事务保存 QQ 群发言时的身份。
         :return: 新消息的数据库 ID。
         :raises ValueError: 用户消息缺少发送者人物 ID。
@@ -349,6 +352,11 @@ class MemoryStore:
             message_id = cur.lastrowid
             if message_id is None:
                 raise RuntimeError('写入消息后未取得消息编号')
+            if inbound is not None:
+                if (role != 'user' or inbound.context.stream.id != stream_id
+                        or inbound.context.person.id != sender_person_id):
+                    raise ValueError('转述来源与消息归属不符')
+                record_relay(self._db, inbound, message_id, now)
             if source is not None and source.stream.platform == 'qq' and source.stream.kind == 'group':
                 identity = source.identity
                 if (role != 'user' or source.person.id != sender_person_id or source.stream.id != stream_id

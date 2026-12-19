@@ -155,7 +155,7 @@ def test_v37_adds_learning_columns_and_keeps_existing_rows(
     """三列补齐：存量行取声明默认值，其它列原样保留，新插入行同样取默认值。"""
 
     db = _v36_shaped_db({'3': 11})
-    assert FROM_VERSION == CURRENT_VERSION - 1
+    assert FROM_VERSION == 36
 
     v36_to_v37.migrate(db)
 
