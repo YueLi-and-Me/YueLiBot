@@ -24,6 +24,7 @@ _SAME = re.compile(
     rf'(?P<member>{_LABEL})(?:就是|是)同一个人[。！!]?'
 )
 _WINDOW = 300_000
+REGISTERED = '按已登记的 QQ 号关联'
 CONFIRMED = '转述人已确认当事人'
 RECOGNIZED = '按转述人此前确认的称呼关联'
 

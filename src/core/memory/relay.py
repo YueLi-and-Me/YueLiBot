@@ -7,7 +7,8 @@ from typing import Dict, List, Sequence, Set, Tuple
 import re
 import sqlite3
 
-from .relay_identity import RECOGNIZED, confirmed_people, previous_source, process_confirmation
+from .relay_identity import RECOGNIZED, REGISTERED, confirmed_people, previous_source, process_confirmation
+from .relay_participant import recall_own_relays
 from .tokenize import bigrams
 
 from src.core.platform_io.forward import ForwardMessageTree
@@ -50,7 +51,7 @@ def _resolve(
         # 另一位已知成员，不能自动认成任何一方，更不能按昵称把两个账号合并。
         if matches and known[0] not in matches:
             return None
-        return known[0], '按已登记的 QQ 号关联', name if matches else known[1]
+        return known[0], REGISTERED, name if matches else known[1]
     confirmed = confirmed_people(db, context, name, authored=authored)
     if confirmed:
         if authored:
@@ -265,8 +266,12 @@ def recall_relays(
         return ''
     if group and not private_in_group:
         return ''
-    if not group and (context.stream.kind != 'direct' or context.person.kind != 'owner'):
-        return ''
+    if not group:
+        if context.stream.kind != 'direct':
+            return ''
+        # 原发言者有独立的受限视图，绝不进入能取回转发全文和私聊回复的查询。
+        if context.person.kind != 'owner':
+            return recall_own_relays(db, context, query, now, watermark)
     # 水位和排序都走转述事件主键。SQLite 若先按消息表倒序扫描，再枚举 QQ 身份，
     # 即使只有一次转述也可能遍历整库消息与账号的组合。固定从事件按主键取原文。
     rows = db.execute(
