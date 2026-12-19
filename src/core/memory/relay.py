@@ -260,12 +260,14 @@ def recall_relays(
         return ''
     if not group and (context.stream.kind != 'direct' or context.person.kind != 'owner'):
         return ''
+    # 水位和排序都走转述事件主键。SQLite 若先按消息表倒序扫描，再枚举 QQ 身份，
+    # 即使只有一次转述也可能遍历整库消息与账号的组合。固定从事件按主键取原文。
     rows = db.execute(
         """SELECT e.subject_id, e.source_name, e.evidence, m.created_at,
                   CASE WHEN :is_group THEN e.relay_line ELSE e.excerpt END,
                   i.display_name, CASE WHEN :is_group THEN NULL ELSE a.content END,
                   a.id IS NOT NULL, who.display_name, member.group_card
-           FROM relay_events e JOIN messages m ON m.id=e.message_id
+           FROM relay_events e CROSS JOIN messages m ON m.id=e.message_id
            JOIN persons p ON p.id=e.relayer_id AND p.kind='owner'
            JOIN identities i ON i.person_id=e.relayer_id AND i.platform='qq'
            JOIN identities who ON who.person_id=e.subject_id AND who.platform='qq'
@@ -276,7 +278,7 @@ def recall_relays(
                   (:is_group=1 AND e.target_group=:stream AND e.approval_id<=:bound
                    AND member.person_id IS NOT NULL
                    AND EXISTS (SELECT 1 FROM group_memberships WHERE stream_id=:stream AND person_id=e.relayer_id)))
-           ORDER BY m.id DESC LIMIT 48""",
+           ORDER BY e.message_id DESC LIMIT 48""",
         dict(is_group=group, bound=watermark, person=context.person.id, stream=context.stream.id, now=now),
     )
     terms = set(bigrams(query[:512]))

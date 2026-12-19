@@ -279,3 +279,21 @@ def test_v38_upgrade_does_not_treat_weak_match_as_confirmation(db):
     assert '未核实' in _recall(db, subject)
     assert not db.execute('SELECT 1 FROM relay_confirmations').fetchone()
     assert not db.execute('PRAGMA foreign_key_check').fetchall()
+
+
+def test_recall_does_not_scan_unrelated_message_history(db):
+    """用数据库执行步数做回归检查，避免依赖运行机器的耗时。"""
+    direct, _, subject = _contacts(db)
+    _save(db, _forward(direct))
+    _save(db, InboundMessage(text='蓝莓让我传下去', context=direct))
+    db.executemany(
+        "INSERT INTO messages(stream_id, role, content, created_at) VALUES (?, 'user', '其他对话', ?)",
+        [(subject.stream.id, 11000 + i) for i in range(3000)],
+    )
+    # 单条转述的索引查找只需要几百步。若重新遍历数千条无关消息，查询会被中断。
+    db.set_progress_handler(lambda: 1, 20000)
+    try:
+        assert '流星雨' in _recall(db, direct, at=4000)
+        assert '流星雨' in _recall(db, subject, at=4000)
+    finally:
+        db.set_progress_handler(None, 0)
