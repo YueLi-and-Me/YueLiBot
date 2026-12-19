@@ -21,6 +21,7 @@ import time
 
 from .openai import (
     LlmError,
+    MissingToolCallError,
     OpenAiChatProvider,
     error_hint,
     resolve_base_url,
@@ -460,6 +461,7 @@ class ModelRouter:
                 auth_name=candidate.auth_name,
                 extra_body=candidate.extra_body,
                 api_format=candidate.api_format,
+                require_tool_call=self.task == 'planner',
                 reasoning_parse_mode=candidate.reasoning_parse_mode,
                 headers=candidate.default_headers,
                 query=candidate.default_query,
@@ -686,6 +688,8 @@ class ModelRouter:
                                 if not require_text or (isinstance(text, str) and text):
                                     break
                     except StopAsyncIteration:
+                        if tools and tool_call_validator is not None:
+                            raise MissingToolCallError()
                         if not require_text and not should_validate:
                             # 非文本任务或兼容接口可能合法地返回空流，维持既有语义；
                             # 只有调用方显式要求正文时才把空流作为候选失败。
@@ -741,6 +745,10 @@ class ModelRouter:
                             if tool_call_validator is not None:
                                 # 工具调用在流末尾一次性产出，缓冲后逐片交给校验器，
                                 # 才能在任何增量交给调用方之前发现交白卷。
+                                # 先读完整条流，允许模型先给出文字再调用工具。
+                                # 纯正文不能算成功，也不能交给上层或触发任何副作用。
+                                if tools and not any(part.get('tool_calls') for part in buffered_chunks):
+                                    raise MissingToolCallError()
                                 for chunk in buffered_chunks:
                                     calls = chunk.get('tool_calls')
                                     if calls:

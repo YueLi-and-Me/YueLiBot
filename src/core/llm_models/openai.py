@@ -57,6 +57,14 @@ class LlmError(Exception):
         self.usage: TokenUsage | None = None
 
 
+class MissingToolCallError(LlmError):
+    """模型未返回任何动作。先换候选，候选耗尽后由会话层纠错。"""
+
+    def __init__(self) -> None:
+        # 单次漏调并不意味着同一厂商的其他模型也不支持工具调用。
+        super().__init__('format', '工具调用模式下模型未返回任何工具调用')
+
+
 async def _next_or_abort(
     stream: AsyncIterator[Dict[str, Any]],
     signal: asyncio.Event | None,
@@ -428,7 +436,8 @@ class OpenAiChatProvider:
                  query: dict | None = None,
                  reasoning_parse_mode: ReasoningParseMode = 'field',
                  timeout_ms: int = 120_000, max_retries: int = 2,
-                 retry_interval_ms: int = 800, api_format: str = 'openai') -> None:
+                 retry_interval_ms: int = 800, api_format: str = 'openai',
+                 require_tool_call: bool = False) -> None:
         """创建一个模型接口客户端。
 
         :param base_url: 兼容接口根地址，不应以 `/` 结尾。
@@ -444,6 +453,7 @@ class OpenAiChatProvider:
         :param max_retries: 尚未产出内容时的内部重试次数，默认值为 2。
         :param retry_interval_ms: 重试间隔毫秒数，默认值为 800。
         :param api_format: 对话线格式 openai 或 responses，默认 openai。
+        :param require_tool_call: 决策请求携带工具时默认要求调用，兼容设置以渠道配置为准。
         :raises LlmError: `model` 为空。
         副作用：保存配置，不在构造阶段建立 HTTP 连接。
         """
@@ -451,6 +461,7 @@ class OpenAiChatProvider:
         if not model.strip():
             raise LlmError('model', '未指定模型 ID，请检查 models.toml')
         self.api_format = api_format
+        self._require_tool_call = require_tool_call
         self.model = model.strip()
         self.base_url = base_url.rstrip('/')
         self.api_key = api_key.strip()
@@ -799,6 +810,9 @@ class OpenAiChatProvider:
             responses_parser = ResponsesParser()
         else:
             body = self._chat_body(messages, temperature, max_tokens, response_format, tools)
+        # 只约束决策请求。保留渠道显式指定的兼容设置，返回值仍由路由严格校验。
+        if tools and self._require_tool_call:
+            body.setdefault('tool_choice', 'required')
         # 记录脱敏请求后再建立连接，保证失败快照包含实际发送的任务参数。
         url = self.request_url('/responses' if responses_parser is not None else '/chat/completions')
         self.record_request(url, headers, body)

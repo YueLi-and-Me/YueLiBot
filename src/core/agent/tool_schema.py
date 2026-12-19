@@ -139,7 +139,7 @@ def _tool_for(action: str, frame: DecisionFrame) -> Dict[str, Any]:
             'type': 'string',
             'enum': ['brief', 'long'],
             'description': (
-                '简单问答和日常接话选 brief，'
+                '回复篇幅 length 参数：简单问答和日常接话选 brief，'
                 '需要解释原因、提供步骤或回应多个要点时选 long。'
             ),
         }

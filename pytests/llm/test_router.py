@@ -773,3 +773,20 @@ async def test_all_candidates_blank_raises_toolcall_error() -> None:
         )
 
     assert excinfo.value.kind == 'toolcall'
+
+
+@pytest.mark.parametrize('invalid', [['{"action":"brief"}'], ['直接说了台词'], []])
+async def test_missing_calls_do_not_commit_planner_output(invalid: List[str]) -> None:
+    """纯文本和空流都不能绕过工具校验，更不能让错误台词先流到上层。"""
+    clients = {
+        '主力': _FakeClient(invalid),
+        '备用': _ToolCallClient([{'name': 'reply', 'arguments': _REPLY_ARGS}]),
+    }
+    router = _router_with(clients)
+    chunks = [part async for part in router.stream(
+        [{'role': 'user', 'content': '在吗'}],
+        tools=[{'type': 'function', 'function': {'name': 'reply'}}],
+        tool_call_validator=_structural_validator({'reply': _REPLY_REQUIRED}),
+    )]
+    assert [part['tool_calls'][0]['name'] for part in chunks] == ['reply']
+    assert clients['主力'].calls == clients['备用'].calls == 1

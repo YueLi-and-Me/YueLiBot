@@ -77,7 +77,7 @@ from .parser import (
     TextEvent,
 )
 
-from src.core.llm_models.openai import LlmError
+from src.core.llm_models.openai import LlmError, MissingToolCallError
 from src.core.llm_models.protocol import LlmProvider
 from src.core.observe import events as trace
 from src.core.runtime.clock import now as current_time
@@ -125,7 +125,7 @@ class _MissingActionCall(Exception):
 
     - 现象：声明了 tools 的决策请求里，模型流出的是台词正文（观测到的都是回复
       开头的一两个字），整条响应没有任何工具调用；偶尔正文也没有。
-    - 原因：tools 只是可选项，服务端默认的 tool_choice=auto 允许模型改用正文
+    - 原因：部分渠道忽略 tool_choice=required 或仅支持 auto，仍可能改用正文
       作答，提示词里「只调用工具」的约束对部分模型并不成立。
     - 后果：正文在工具模式下不被承认为动作表达，该轮没有可执行的决策；直接
       终局会把一次可自愈的协议失效变成用户侧的无声失败，因此先纠错重发一次。
@@ -1132,6 +1132,13 @@ class ConversationAgent:
                 elif isinstance(event, EmojiEvent):
                     emoji_emotions.append(event.label)
             decision = head.to_decision(''.join(body_parts), tuple(emoji_emotions))
+        except (_MissingActionCall, MissingToolCallError) as exc:
+            # 非路由提供者和候选耗尽共用同一次纠错预算。
+            if repairs_used < _ACTION_CALL_REPAIR_LIMIT:
+                raise _RepairableCallFault(_missing_call_messages(str(exc))) from exc
+            status = 'parse_error'
+            detail = str(exc)
+            return finish()
         except LlmError as exc:
             if exc.kind == 'aborted':
                 # 用户主动中断不属于八种行动事件状态，原样上抛由调用方处理。
@@ -1151,16 +1158,6 @@ class ConversationAgent:
                     _call_fault_messages(str(exc)),
                 ) from exc
             status = 'illegal_action'
-            detail = str(exc)
-            return finish()
-        except _MissingActionCall as exc:
-            # 与非法工具调用同属模型侧协议错误，共用同一份纠错预算；预算判断放在
-            # 抛出侧，耗尽时就地终局，驱动层因此无需再处理预算用尽的分支。
-            if repairs_used < _ACTION_CALL_REPAIR_LIMIT:
-                raise _RepairableCallFault(
-                    _missing_call_messages(str(exc)),
-                ) from exc
-            status = 'parse_error'
             detail = str(exc)
             return finish()
         except _LocalToolExecutionError as exc:
