@@ -79,6 +79,37 @@ CREATE INDEX IF NOT EXISTS idx_relay_events_target
   ON relay_events(target_group, subject_id, message_id DESC)
 """
 
+# 未识别的转发只保留紧邻上一条的待确认摘要，不把协议端提供的临时编号登记为账号。
+RELAY_PENDING_TABLE = """
+CREATE TABLE IF NOT EXISTS relay_pending (
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  source_name TEXT NOT NULL,
+  excerpt TEXT NOT NULL,
+  relay_line TEXT NOT NULL,
+  PRIMARY KEY(message_id, source_name)
+)
+"""
+
+# 确认只属于一次转述和指定的共同群。原始消息或确认消息撤回时取消后续引用。
+RELAY_CONFIRMATIONS_TABLE = """
+CREATE TABLE IF NOT EXISTS relay_confirmations (
+  message_id INTEGER NOT NULL,
+  subject_id INTEGER NOT NULL,
+  confirmation_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  group_stream INTEGER NOT NULL REFERENCES streams(id) ON DELETE CASCADE,
+  PRIMARY KEY(message_id, subject_id),
+  FOREIGN KEY(message_id, subject_id) REFERENCES relay_events(message_id, subject_id) ON DELETE CASCADE
+)
+"""
+
+RELAY_REVOKE_CONFIRMATION = """
+CREATE TRIGGER IF NOT EXISTS revoke_relay_confirmation
+AFTER DELETE ON relay_confirmations
+BEGIN
+  DELETE FROM relay_events WHERE message_id=OLD.message_id AND subject_id=OLD.subject_id;
+END
+"""
+
 DDL = f"""
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -168,6 +199,9 @@ CREATE INDEX IF NOT EXISTS idx_messages_stream_external
 
 {RELAY_EVENTS_TABLE};
 {RELAY_EVENTS_INDEX};
+{RELAY_PENDING_TABLE};
+{RELAY_CONFIRMATIONS_TABLE};
+{RELAY_REVOKE_CONFIRMATION};
 
 -- 只为上线后收到的 QQ 群消息保存当时的名称。历史行缺少快照时不能臆造旧名片。
 CREATE TABLE IF NOT EXISTS qq_message_sources (

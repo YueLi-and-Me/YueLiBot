@@ -1,9 +1,8 @@
 """转述事件不能跨越发送者、原始会话或明确的分享范围。"""
 
 from typing import Tuple
-import sqlite3
-
 import pytest
+import sqlite3
 
 from src.core.config.schema import Config
 from src.core.db.migrations.manager import run_migrations
@@ -168,3 +167,115 @@ def test_reused_forward_id_does_not_assign_all_nodes_to_one_person(db):
     result = db.execute('SELECT subject_id, excerpt, evidence FROM relay_events').fetchall()
     assert {r[0]: r[1] for r in result} == {subject.person.id: '观星', member.person.id: '露营'}
     assert all('未核实' in r[2] for r in result)
+
+
+def _masked(direct: ConversationContext, alias: str) -> InboundMessage:
+    # 不同发言人、不同转发都可能收到相同的数字编号。
+    return InboundMessage(
+        text='[转发消息]', context=direct, forward_messages=(ForwardMessageTree(tuple(
+            ForwardNode(alias, (ForwardMessagePart.text_part(text),), '99999')
+            for text in ('传下去', '明晚看流星雨', '不能公开的备注')
+        )),),
+    )
+
+
+def test_private_confirmation_tracks_person_through_rename_without_consent_to_share(db):
+    direct, owner, subject = _contacts(db)
+    _save(db, _masked(direct, '晚风'))
+    proof = _save(db, InboundMessage(text='转发里的晚风就是群里的 QQ 10002', context=direct))
+    assert '转述人已确认' in _recall(db, direct)
+    assert not _recall(db, subject) and not _recall(db, owner)
+    registry = StreamRegistry(db)
+    registry.resolve_inbound('qq', 'group', '20001', '10002', '天文爱好者', '新名片', 2)
+    _save(db, InboundMessage(text='晚风让我传下去', context=direct))
+    hint = recall_relays(db, owner, '新名片说过什么', 15000, 100, private_in_group=True)
+    assert '新名片' in hint and '明晚看流星雨' in hint
+    assert all(x not in hint for x in ('晚风', '10002', '99999', '不能公开'))
+    assert '天文爱好者' in _recall(db, direct)
+    assert registry.find_person_by_identity('qq', '99999') is None
+    MemoryStore(db).delete_message(direct.stream.id, proof)
+    assert not _recall(db, subject)
+    assert not db.execute('SELECT 1 FROM relay_confirmations').fetchone()
+
+
+def test_shared_placeholder_never_crosses_people_or_authorizes_future_events(db):
+    direct, owner, subject = _contacts(db)
+    registry = StreamRegistry(db)
+    other = registry.resolve_inbound('qq', 'group', '20001', '10003', '小鹿', '', 2)
+    _save(db, _masked(direct, '晚风'))
+    _save(db, InboundMessage(text='转发里的晚风是QQ10002', context=direct))
+    first = _save(db, _masked(direct, '小鹿'))
+    second = _save(db, _masked(direct, '晚风'))
+    rows = db.execute(
+        'SELECT message_id,subject_id,evidence FROM relay_events WHERE message_id>=? ORDER BY 1', (first,),
+    ).fetchall()
+    assert [(r[0], r[1]) for r in rows] == [(first, other.person.id), (second, subject.person.id)]
+    assert '未核实' in rows[0][2] and '此前确认' in rows[1][2]
+    assert not _recall(db, owner)
+    registry.resolve_inbound('qq', 'group', '20001', '10003', '晚风', '', 3)
+    collision = _save(db, _masked(direct, '晚风'))
+    assert not db.execute('SELECT 1 FROM relay_events WHERE message_id=?', (collision,)).fetchone()
+    _save(db, InboundMessage(text='晚风让我传下去', context=direct))
+    assert not _recall(db, owner)
+
+
+def test_short_name_must_be_authored_and_unambiguous(db):
+    direct, _, subject = _contacts(db)
+    _save(db, _masked(direct, '晚风同学'))
+    _save(db, InboundMessage(text='转发里的晚风同学就是QQ10002', context=direct))
+    short = _save(db, InboundMessage(text='晚风让我转告你，别忘了流星雨', context=direct))
+    assert db.execute('SELECT subject_id FROM relay_events WHERE message_id=?', (short,)).fetchone()[0] == subject.person.id
+    forwarded = _save(db, _masked(direct, '晚风'))
+    assert not db.execute('SELECT 1 FROM relay_events WHERE message_id=?', (forwarded,)).fetchone()
+    StreamRegistry(db).resolve_inbound('qq', 'group', '20001', '10003', '晚风吹过', '', 2)
+    ambiguous = _save(db, InboundMessage(text='晚风让我转告你，明天再聊', context=direct))
+    assert not db.execute('SELECT 1 FROM relay_events WHERE message_id=?', (ambiguous,)).fetchone()
+
+
+@pytest.mark.parametrize('text', ['10002让我传下去', 'QQ 10002让我传下去', 'QQ 10002 让我传下去'])
+def test_complete_account_resolves_ambiguous_masked_sender_for_one_event(db, text):
+    direct, _, subject = _contacts(db)
+    other = StreamRegistry(db).resolve_inbound('qq', 'group', '20001', '10003', '蓝莓同学', '', 2)
+    source = _save(db, _masked(direct, '蓝莓同学'))
+    assert not _recall(db, direct)
+    _save(db, InboundMessage(text=text, context=direct))
+    assert '明晚看流星雨' in _recall(db, subject) and not _recall(db, other)
+    assert not db.execute('SELECT 1 FROM relay_pending').fetchone()
+    MemoryStore(db).delete_message(direct.stream.id, source)
+    assert not _recall(db, subject)
+    assert not db.execute('PRAGMA foreign_key_check').fetchall()
+
+
+@pytest.mark.parametrize('case', ['过期', '无关消息', '引用指令', '冒认', '非共同群', '发言者冲突'])
+def test_confirmation_cannot_reassign_or_leak(db, case):
+    direct, owner, subject = _contacts(db)
+    if case == '非共同群':
+        db.execute('DELETE FROM group_memberships WHERE person_id=?', (owner.person.id,))
+    inbound = _masked(direct, '晚风')
+    if case == '发言者冲突':
+        inbound = _forward(direct, '10001')
+    _save(db, inbound)
+    if case == '无关消息':
+        _save(db, InboundMessage(text='聊点别的', context=direct))
+    name = '蓝莓同学' if case == '发言者冲突' else '晚风'
+    account = '10001' if case == '冒认' else '10002'
+    text = f'转发里的{name}就是群里的QQ{account}'
+    MemoryStore(db).append_message(
+        direct.stream.id, direct.person.id, 'user', text, 311000 if case == '过期' else 10001,
+        source=direct, inbound=InboundMessage(text=text, context=direct, authored_text='' if case == '引用指令' else None),
+    )
+    assert not db.execute('SELECT 1 FROM relay_confirmations').fetchone()
+    assert not _recall(db, subject) and not _recall(db, direct)
+
+
+def test_v38_upgrade_does_not_treat_weak_match_as_confirmation(db):
+    direct, _, subject = _contacts(db)
+    _save(db, _forward(direct))
+    _save(db, InboundMessage(text='蓝莓让我传下去', context=direct))
+    db.execute('DROP TABLE relay_confirmations')
+    db.execute('DROP TABLE relay_pending')
+    db.execute('PRAGMA user_version = 38')
+    run_migrations(db, db_path=None)
+    assert '未核实' in _recall(db, subject)
+    assert not db.execute('SELECT 1 FROM relay_confirmations').fetchone()
+    assert not db.execute('PRAGMA foreign_key_check').fetchall()

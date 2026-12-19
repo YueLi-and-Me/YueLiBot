@@ -110,6 +110,8 @@ def write_user_version(db: sqlite3.Connection, version: int) -> None:
         db.execute("PRAGMA user_version = 37")
     elif version == 38:
         db.execute("PRAGMA user_version = 38")
+    elif version == 39:
+        db.execute("PRAGMA user_version = 39")
     else:
         raise ValueError(f"未登记的 schema 版本号：{version}")
 

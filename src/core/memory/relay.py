@@ -7,6 +7,7 @@ from typing import Dict, List, Sequence, Set, Tuple
 import re
 import sqlite3
 
+from .relay_identity import RECOGNIZED, confirmed_people, previous_source, process_confirmation
 from .tokenize import bigrams
 
 from src.core.platform_io.forward import ForwardMessageTree
@@ -14,9 +15,10 @@ from src.core.platform_io.types import ConversationContext, InboundMessage
 
 # 主人亲写的独立说明与被转发者的原句分别取证。卡片、引用和嵌套内容不能自行授权。
 _PASS = r'(?:传下去|转告大家|告诉大家|在群里说|发到群里|转到群里)'
-_DIRECTIVE = re.compile(rf'(?P<who>[^，。！？\s]{{2,32}}?)(?:让|叫|托)我{_PASS}[！!。]?')
+_SPEAKER = r'(?P<who>(?i:QQ)(?:号)?\s*[1-9][0-9]{4,11}|[^，。！？\s]{2,32}?)'
+_DIRECTIVE = re.compile(rf'{_SPEAKER}\s*(?:让|叫|托)我{_PASS}[！!。]?')
 _BROADCAST = re.compile(
-    rf'(?P<who>[^，。！？\s]{{2,32}}?)(?:让|叫|托)我{_PASS}[，,:：]\s*(?P<line>.+)'
+    rf'{_SPEAKER}\s*(?:让|叫|托)我{_PASS}[，,:：]\s*(?P<line>.+)'
 )
 _MARKER = re.compile(rf'{_PASS}[！!。]?')
 _INLINE = re.compile(rf'{_PASS}[，,:：]\s*(.+)')
@@ -24,18 +26,18 @@ _REPORT = re.compile(
     r'(?P<who>[^，。！？\s]{2,32}?)(?P<verb>让我转告你|让我告诉你|让我带话|跟我说|对我说|说)'
     r'[，,:：]?\s*(?P<line>.+)'
 )
-_WINDOW = 5 * 60 * 1000
 _DAY = 86400000
 
 
 def _resolve(
-    db: sqlite3.Connection, name: str, account: str, owner: int,
+    db: sqlite3.Connection, name: str, account: str, context: ConversationContext, *, authored: bool,
 ) -> Tuple[int, str, str] | None:
     """先查登记的 QQ 号。名称只用来检测冲突或作弱关联，不据转发改写账号。"""
     known = db.execute(
         "SELECT person_id, display_name FROM identities WHERE platform='qq' AND external_id=?",
         (account,),
     ).fetchone() if account else None
+    owner = context.person.id
     if known and known[0] == owner:
         return None
 
@@ -50,6 +52,21 @@ def _resolve(
         if matches and known[0] not in matches:
             return None
         return known[0], '按已登记的 QQ 号关联', name if matches else known[1]
+    confirmed = confirmed_people(db, context, name, authored=authored)
+    if confirmed:
+        if authored:
+            # 简称只能由本人使用；同一称呼也能指向另一位群成员时，需要完整账号。
+            matches.update(row[0] for row in db.execute(
+                """SELECT DISTINCT i.person_id FROM identities i
+                   JOIN group_memberships g ON g.person_id=i.person_id
+                   JOIN group_memberships r ON r.stream_id=g.stream_id AND r.person_id=?
+                   WHERE i.platform='qq' AND (substr(i.display_name,1,length(?))=?
+                     OR substr(g.group_card,1,length(?))=?)""", (owner, name, name, name, name),
+            ))
+        # 姓名被其他人使用或有两次互相冲突的确认，都不能凭旧称呼合并身份。
+        if len(confirmed) != 1 or matches - confirmed:
+            return None
+        return next(iter(confirmed)), RECOGNIZED, name
     if len(matches) != 1 or owner in matches:
         return None
     return next(iter(matches)), '仅按唯一显示名关联，身份未核实', name
@@ -108,14 +125,10 @@ def _approve(
     # 可以先发记录再补一句说明，中间若出现另一条用户消息则不能沿用旧授权。
     source = message_id
     if previous_message:
-        previous = db.execute(
-            """SELECT id FROM messages WHERE stream_id=? AND id<? AND role='user'
-               AND created_at BETWEEN ? AND ? ORDER BY id DESC LIMIT 1""",
-            (context.stream.id, message_id, now - _WINDOW, now),
-        ).fetchone()
-        if not previous:
+        previous = previous_source(db, context, message_id, now)
+        if previous is None:
             return
-        source = previous[0]
+        source = previous
     rows = db.execute(
         """SELECT e.subject_id, g.stream_id FROM relay_events e
            JOIN group_memberships g ON g.person_id=e.subject_id
@@ -143,7 +156,10 @@ def _approve(
                WHERE g.stream_id=? AND (substr(i.display_name,1,length(?))=?
                      OR substr(g.group_card,1,length(?))=?)""", (group, who, who, who, who),
         ).fetchall()
-    if {row[0] for row in possible} != {subject}:
+    candidates = {row[0] for row in possible}
+    if not who.isdecimal():
+        candidates.update(confirmed_people(db, context, who, group=group))
+    if candidates != {subject}:
         return
     db.execute(
         """UPDATE relay_events SET approval_id=?, target_group=?
@@ -162,21 +178,42 @@ def record_relay(db: sqlite3.Connection, inbound: InboundMessage, message_id: in
         authored = '' if inbound.forward_messages else inbound.text
     authored = authored.strip()
     broadcast = _BROADCAST.fullmatch(authored) if not inbound.forward_messages else None
+    directive = broadcast or _DIRECTIVE.fullmatch(authored)
+    who = directive['who'] if directive else ''
+    number = re.fullmatch(r'QQ(?:号)?\s*([1-9][0-9]{4,11})', who, re.IGNORECASE)
+    if number:
+        who = number[1]
+    process_confirmation(
+        db, context, message_id, now, '' if inbound.forward_messages else authored,
+        who if not inbound.forward_messages and not broadcast else '',
+    )
     report = broadcast or _REPORT.fullmatch(authored)
     if report and not sources:
-        who = report['who']
-        sources[(who, who if who.isdecimal() else '')] = [report['line'][:512]]
+        speaker = who if broadcast else report['who']
+        sources[(speaker, speaker if speaker.isdecimal() else '')] = [report['line'][:512]]
     # 同一份转发里同一个编号配了多个不同名字，不能用这个编号给所有人绑定身份。
     names_by_account: Dict[str, Set[str]] = {}
+    accounts_by_name: Dict[str, Set[str]] = {}
     for name, account in sources:
         names_by_account.setdefault(account, set()).add(name)
+        accounts_by_name.setdefault(name, set()).add(account)
     for (name, account), lines in sources.items():
         excerpt = ' / '.join(line for line in lines if line)[:360]
         if not excerpt:
             continue
         unique_account = account if len(names_by_account[account]) == 1 else ''
-        match = _resolve(db, name, unique_account, context.person.id)
+        match = _resolve(db, name, unique_account, context, authored=not inbound.forward_messages)
         if match is None:
+            # 重名或未见过的称呼也要允许下一条主人消息用完整账号消歧。已登记账号
+            # 的冲突不能重新认领；有多个同名发言者时也不能替他们选定同一个人。
+            if (inbound.forward_messages and name and not name.isdecimal()
+                    and len(accounts_by_name[name]) == 1 and not db.execute(
+                        "SELECT 1 FROM identities WHERE platform='qq' AND external_id=?", (account,),
+                    ).fetchone()):
+                db.execute(
+                    """INSERT INTO relay_pending(message_id,source_name,excerpt,relay_line)
+                       VALUES (?,?,?,?)""", (message_id, name, excerpt, _relay_line(lines)),
+                )
             continue
         subject, evidence, source_name = match
         relay_line = _relay_line(lines) if inbound.forward_messages else ''
@@ -190,10 +227,9 @@ def record_relay(db: sqlite3.Connection, inbound: InboundMessage, message_id: in
             (message_id, subject, context.person.id, context.stream.id, source_name, evidence, excerpt,
              relay_line),
         )
-    directive = broadcast or _DIRECTIVE.fullmatch(authored)
     if directive:
         _approve(
-            db, context, message_id, now, directive['who'],
+            db, context, message_id, now, who,
             previous_message=not inbound.forward_messages and broadcast is None,
         )
 
@@ -228,15 +264,17 @@ def recall_relays(
         """SELECT e.subject_id, e.source_name, e.evidence, m.created_at,
                   CASE WHEN :is_group THEN e.relay_line ELSE e.excerpt END,
                   i.display_name, CASE WHEN :is_group THEN NULL ELSE a.content END,
-                  a.id IS NOT NULL
+                  a.id IS NOT NULL, who.display_name, member.group_card
            FROM relay_events e JOIN messages m ON m.id=e.message_id
            JOIN persons p ON p.id=e.relayer_id AND p.kind='owner'
            JOIN identities i ON i.person_id=e.relayer_id AND i.platform='qq'
+           JOIN identities who ON who.person_id=e.subject_id AND who.platform='qq'
+           LEFT JOIN group_memberships member ON member.stream_id=:stream AND member.person_id=e.subject_id
            LEFT JOIN messages a ON a.id=e.reply_id AND a.id<=:bound AND a.stream_id=e.source_stream
            WHERE e.message_id<=:bound AND m.created_at<=:now AND :person IN (e.subject_id,e.relayer_id)
              AND ((:is_group=0 AND e.source_stream=:stream) OR
                   (:is_group=1 AND e.target_group=:stream AND e.approval_id<=:bound
-                   AND EXISTS (SELECT 1 FROM group_memberships WHERE stream_id=:stream AND person_id=e.subject_id)
+                   AND member.person_id IS NOT NULL
                    AND EXISTS (SELECT 1 FROM group_memberships WHERE stream_id=:stream AND person_id=e.relayer_id)))
            ORDER BY m.id DESC LIMIT 48""",
         dict(is_group=group, bound=watermark, person=context.person.id, stream=context.stream.id, now=now),
@@ -244,16 +282,23 @@ def recall_relays(
     terms = set(bigrams(query[:512]))
     keywords = set(re.findall(r'[a-z0-9]{3,}', query[:512].casefold()))
     ranked: List[Tuple[int, int, str]] = []
-    for subject, name, evidence, at, text, relayer, response, replied in rows:
+    for subject, name, evidence, at, text, relayer, response, replied, nickname, card in rows:
         # 以人物和主题共同排序。群里当事人刚回来时可接续，不能仅凭同名跨群复述。
         overlap = len(terms.intersection(bigrams(text)))
         overlap += len(keywords.intersection(re.findall(r'[a-z0-9]{3,}', text.casefold())))
-        mentioned = name in query or (len(name) >= 2 and name[:2] in query)
+        # 已关联的事件跟随人物。群里只使用当前可见的姓名，避免暴露转发中独有的称呼。
+        names = (card, nickname) if group else (name, nickname)
+        mentioned = any(n and (n in query or (len(n) >= 2 and n[:2] in query)) for n in names)
         recent = subject == context.person.id and now - at < _DAY
         if not (overlap or mentioned or recent):
             continue
         date = datetime.fromtimestamp(at / 1000).strftime('%Y-%m-%d')
-        line = f'{date} {relayer}转述了{name}的话（{evidence}）：「{text}」'
+        label = (card or nickname) if group else name
+        if not group and nickname and nickname != name and not nickname.isdecimal():
+            label += f'（当前昵称为{nickname}）'
+        if not label or label.isdecimal():
+            label = '这位成员'
+        line = f'{date} {relayer}转述了{label}的话（{evidence}）：「{text}」'
         if response:
             line += '。你当时回应：' + re.sub('<[^>]+>', '', response)[:140]
         elif replied:
