@@ -567,7 +567,7 @@ def build_itemized_system_prompt(
 
     工具调用模式不再依赖 assistant/user 角色交替：稳定身份、事实纪律与边界留在
     system，当前时间、重逢背景、活动、场景、印象和记忆分别渲染成独立文本项。
-    动作或回复协议由调用方放在消息流末尾，避免它重新被嵌回 system。
+    调用方将固定协议放入 system，候选原文和工具资料单独放在消息流末尾。
 
     :param name: Bot 的主名称。
     :param birthday: ISO ``YYYY-MM-DD`` 格式生日；空字符串表示未配置。
@@ -893,6 +893,14 @@ def render_action_protocol(
     )
 
 
+@dataclass(frozen=True)
+class ItemProtocol:
+    """工具模式的固定指令与动态资料，只有前者进入系统消息。"""
+
+    instructions: str
+    data: str
+
+
 def render_tool_protocol(
     selectable_messages: Iterable[Tuple[int, str]],
     quote_supported: bool,
@@ -901,7 +909,9 @@ def render_tool_protocol(
     available_actions: Iterable[str] = (),
     engage_style: str = '',
     selectable_notes: Mapping[int, str] = _NO_SELECTABLE_NOTES,
-) -> str:
+    *,
+    itemized: bool = False,
+) -> str | ItemProtocol:
     """渲染工具调用模式下决策那一次的协议文本。
 
     与 XML 动作头协议互斥：动作枚举、参数取值、理由码分域全部由工具声明承载，
@@ -917,6 +927,7 @@ def render_tool_protocol(
     :param engage_style: 使用者配置的接话方式；为空时整段不渲染。
     :param selectable_notes: 可选消息的附注，按消息 ID 索引，接在清单原文之后；
         没有附注的消息不出现在映射里。
+    :param itemized: 分项模式将固定指令和本轮资料分别返回，避免原文进入系统消息。
     :return: 已通过模板占位符严格校验的协议文本。
     :raises KeyError: 模板未加载时由注册表抛出。
     """
@@ -927,15 +938,20 @@ def render_tool_protocol(
         if quote_supported
         else '不要填 quote，需要指向哪一条由 target 决定。'
     )
-    return get_prompt('chat.tool.protocol').render(
-        turn_scope=_render_turn_scope(target_persons),
-        selectable_messages=_render_selectable_messages(selectable, selectable_notes),
+    scope = _render_turn_scope(target_persons)
+    previews = _render_selectable_messages(selectable, selectable_notes)
+    instructions = get_prompt('chat.tool.protocol').render(
+        turn_scope='本轮处理范围见末尾的候选清单。' if itemized else scope,
+        selectable_messages='见【本轮候选清单】。' if itemized else previews,
         quote_rule=quote_rule,
         cognition_rule=_cognition_protocol_rule(
             frozenset(available_actions), ids, cognitive_rounds, tool_mode=True,
         ),
         engage_style=_engage_style_block(engage_style),
     )
+    if not itemized:
+        return instructions
+    return ItemProtocol(instructions, f'【本轮候选清单】\n{scope}\n{previews}')
 
 
 def render_replyer_protocol(
@@ -945,7 +961,8 @@ def render_replyer_protocol(
     *,
     mind: str,
     materials: Sequence[Tuple[str, str, str]] = (),
-) -> str:
+    itemized: bool = False,
+) -> str | ItemProtocol:
     """渲染回复生成那一次调用的协议文本。
 
     与动作头协议互斥：决策已定，该段仅约束正文表达。它同样整体替换系统提示词
@@ -963,6 +980,7 @@ def render_replyer_protocol(
     :param mind: 决策层这一轮的心理活动；发言动作头已校验其非空。
     :param materials: 本回合外部工具的（工具名、参数文本、观察原文）明细，
         含失败观察；原文不截断，长度由工具控制。空序列不改变原有提示词。
+    :param itemized: 分项模式将固定指令和本轮资料分别返回，避免原文进入系统消息。
     :return: 已通过模板占位符严格校验的协议文本。
     :raises KeyError: 模板未加载时由注册表抛出。
     :raises ValueError: ``mind`` 为空白。
@@ -970,16 +988,22 @@ def render_replyer_protocol(
     thought = mind.strip()
     if not thought:
         raise ValueError('回复生成协议缺少这一轮的心理活动')
-    return get_prompt('chat.replyer').render(
-        reference=reference.strip() or '继续当前话题，不要开启新话题。',
-        # 句末句号去掉再接模板自己的句号，避免想法本身以句号结尾时出现两个句号。
-        mind=f'你此刻心里的想法：{thought.rstrip("。")}。这是想法，不要原样说出来。\n\n',
-        materials=_render_replyer_materials(materials),
+    background = reference.strip() or '继续当前话题，不要开启新话题。'
+    # 句末句号去掉再接模板自己的句号，避免想法本身以句号结尾时出现两个句号。
+    thought_line = f'你此刻心里的想法：{thought.rstrip("。")}。这是想法，不要原样说出来。\n\n'
+    evidence = _render_replyer_materials(materials)
+    instructions = get_prompt('chat.replyer').render(
+        reference='见【本轮发言资料】。' if itemized else background,
+        mind='' if itemized else thought_line,
+        materials='' if itemized else evidence,
         length_rule=_replyer_length_rule(length),
         emotions=' / '.join(EXPRESSION_IDS),
         gestures=' / '.join(GESTURE_IDS),
         emoji_rule=_emoji_protocol_rule(emoji_enabled),
     )
+    if not itemized:
+        return instructions
+    return ItemProtocol(instructions, f'【本轮发言资料】\n{background}\n\n{thought_line}{evidence}'.rstrip())
 
 
 def _render_replyer_materials(materials: Sequence[Tuple[str, str, str]]) -> str:

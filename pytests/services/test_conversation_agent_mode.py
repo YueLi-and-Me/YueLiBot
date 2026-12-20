@@ -1145,7 +1145,7 @@ async def test_tool_calling_end_to_end(db) -> None:
     planner_messages = planner.messages[0]
     assert planner_messages[0]['role'] == 'system'
     assert all(item['role'] == 'user' for item in planner_messages[1:])
-    tool_protocol = planner_messages[-1]['content']
+    tool_protocol = planner_messages[0]['content']
     assert '[编号] 供 target 使用' in tool_protocol
     assert '由 target 决定' in tool_protocol
     assert 'targets' not in tool_protocol
@@ -1161,8 +1161,11 @@ async def test_tool_calling_end_to_end(db) -> None:
     ]
     assert '[当前时间]' not in planner_messages[0]['content']
     assert '[人物画像]' not in planner_messages[0]['content']
-    # 工具协议独立留在最后，成为决策侧最近的一条约束。
-    assert planner_messages[-1]['content'].startswith('你是对话的参与者。本轮只用提供的工具')
+    # 群友原话与固定规则分属不同角色，避免端点把连续 user 项拼成一句。
+    assert '本轮只用提供的工具' in tool_protocol
+    assert '月璃在吗' not in tool_protocol
+    assert '月璃在吗' in planner_messages[-1]['content']
+    assert all('本轮只用提供的工具' not in item['content'] for item in planner_messages[1:])
     # 决策提示词里不再有 XML 输出协议与 few-shot。
     planner_prompt = '\n'.join(item.get('content', '') for item in planner_messages)
     assert '[输出要求]' not in planner_prompt
@@ -1392,8 +1395,8 @@ async def test_tool_calling_direct_follow_up_uses_item_stream(db) -> None:
         '# 当前主动跟进机会' in item['content']
         for item in planner.messages[0]
     )
-    assert planner.messages[0][-1]['content'].startswith('你是对话的参与者。本轮只用提供的工具')
-    assert replyer.messages[0][-1]['content'].startswith('用你自己的语气说这轮要发的话')
+    assert '本轮只用提供的工具' in planner.messages[0][0]['content']
+    assert '用你自己的语气说这轮要发的话' in replyer.messages[0][0]['content']
 
 
 async def test_tool_calling_flattens_history_into_user_stream(db) -> None:

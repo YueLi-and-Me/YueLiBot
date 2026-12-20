@@ -2456,6 +2456,7 @@ class ChatService(
                 available_actions=frame.available_actions,
                 engage_style=self._cfg.personality.engage_style,
                 selectable_notes=selectable_notes,
+                itemized=True,
             )
             if self._tool_calling
             else render_action_protocol(
@@ -2578,6 +2579,7 @@ class ChatService(
                 emoji_enabled=False,
                 mind=head.mind,
                 materials=materials,
+                itemized=self._tool_calling,
             )
             # 追问的目标是上一段对话里那条用户消息：能拿到发送者时把它作为
             # 「这次要回应」的情境输入；拿不到人物 ID 时退回旧口径，不阻断追问。
@@ -3329,6 +3331,7 @@ class ChatService(
                 emoji_enabled=frame.capabilities.emoji,
                 mind=head.mind,
                 materials=materials,
+                itemized=self._tool_calling,
             )
             replyer_prepared, _ = self._reply_target_context(prepared, head, batch)
             replyer_context = self._render_prepared_context(
@@ -3635,6 +3638,7 @@ class ChatService(
                 emoji_enabled=frame.capabilities.emoji,
                 mind=head.mind,
                 materials=materials,
+                itemized=self._tool_calling,
             )
             # 身份信号、表达选择、流式副作用及好感度都跟随实际目标。
             replyer_prepared, responded_message = self._reply_target_context(prepared, head, batch)

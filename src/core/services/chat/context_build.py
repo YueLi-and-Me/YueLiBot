@@ -28,7 +28,7 @@ from src.core.agent.history import (
 )
 from src.core.agent.jargon import lookup_jargon
 from src.core.agent.profile import profiles_for_injection
-from src.core.agent.prompt import build_itemized_system_prompt, build_system_prompt
+from src.core.agent.prompt import ItemProtocol, build_itemized_system_prompt, build_system_prompt
 from src.core.agent.regex_rule import RuleMatch, match_regex_rules
 from src.core.llm_models.openai import LlmError
 from src.core.llm_models.snapshot import dump as dump_llm_request
@@ -564,7 +564,7 @@ class ContextBuildMixin:
         expression_habits: str | None = None,
         render_params: dict[str, dict[str, str]] | None = None,
         reply_length: str | None = None,
-        protocol_text: str | None = None,
+        protocol_text: str | ItemProtocol | None = None,
         decision_only: bool = False,
         record_retrieval_trace: bool = True,
     ) -> list[dict]:
@@ -577,7 +577,7 @@ class ContextBuildMixin:
         :param reply_length: 当前轮规划出的回复篇幅。
         :param protocol_text: 可选的 Agent 协议文本。传统角色模式把它整体替换进
             system；工具模式据此选择 item 流，协议本身由 ``_render_agent_messages``
-            放在末尾。它同时是「本次渲染属于 Agent 路径」的唯一判据。
+            分成系统指令和末尾资料。它同时是「本次渲染属于 Agent 路径」的唯一判据。
         :param decision_only: 本次渲染只用于产出动作决策；透传给系统提示词，
             省略回复风格、语调与表达样本三块。
         :param record_retrieval_trace: 是否把这份提示词选中的事实写入召回留痕；
@@ -681,7 +681,7 @@ class ContextBuildMixin:
         if self._tool_calling and protocol_text is not None:
             # 工具模式的运行时背景不并入单个 system：时间、画像、记忆等
             # 各自保留 item 边界，历史也不做角色合并。协议由
-            # _render_agent_messages 放在整个序列末尾，确保它始终是最近的约束。
+            # _render_agent_messages 分开固定指令和末尾的动态资料。
             system, context_items = build_itemized_system_prompt(**shared_context)
             system += source_rules
             if prepared.relay_context:
@@ -704,6 +704,8 @@ class ContextBuildMixin:
                 *history,
             ]
 
+        if isinstance(protocol_text, ItemProtocol):
+            raise ValueError('分项协议必须使用工具模式')
         emoji_enabled = self._emoji_available(prepared.context)
         system = build_system_prompt(
             protocol_text=protocol_text,
@@ -734,7 +736,7 @@ class ContextBuildMixin:
         signal: asyncio.Event | None,
         render_params: dict[str, dict[str, str]],
         reply_length: str | None,
-        protocol_text: str | None = None,
+        protocol_text: str | ItemProtocol | None = None,
         *,
         responded_message: tuple[str, str] | None = None,
         selected_rule: RuleMatch | None = None,
