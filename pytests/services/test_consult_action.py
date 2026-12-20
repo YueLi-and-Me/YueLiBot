@@ -199,6 +199,20 @@ def test_prompt_mentions_consult_only_when_available() -> None:
     assert '<decision' not in tool_mode, '工具模式下不写 XML 语法'
 
 
+@pytest.mark.parametrize('tool_mode', [False, True])
+def test_lookup_guidance_tracks_available_sources(tool_mode: bool) -> None:
+    """只开知识库时不引导翻聊天，只开回忆时不引导查典故。"""
+    def render(*actions: str) -> str:
+        return _cognition_protocol_rule(frozenset({'reply', *actions}), (101,), 2, tool_mode=tool_mode)
+
+    knowledge = render('consult')
+    assert '问出处或具体事实' in knowledge and '查过往互动' not in knowledge
+    assert '不为接梗特意查询' in knowledge
+    history = render('inspect', 'recall')
+    assert '查过往互动' in history and '查知识库' not in history
+    assert render() == ''
+
+
 class _ConsultThenReplyProvider:
     """第一轮选 consult，第二轮回复；记录每轮实际收到的消息。"""
 

@@ -15,6 +15,7 @@ from src.core.observe.store import event_store
 from src.core.platform_io.types import DeliveryReceipt, InboundMessage, OutboundMessage
 from src.core.services.chat import ChatService
 from src.core.services.chat import outbound
+from src.core.services.chat.helpers import _extract_lines
 from src.core.services.chat.state import _TurnSink
 
 
@@ -217,3 +218,29 @@ async def test_desktop_text_and_audio_wait_for_guard(harness) -> None:
     visible = [p['event']['value'] for channel, p, _ in pushed if channel == 'chat.event' and p['event']['type'] == 'text']
     assert visible == ['截图还有新的线索']
     assert len(_blocked()) == 1
+
+
+@pytest.mark.parametrize(('raw', 'expected'), [
+    ('这叫「从善如流」', '这叫从善如流'),
+    ('你说的『马上』是多久（', '你说的马上是多久（'),
+    ('这下真成服务器的问题了（）', '这下真成服务器的问题了（）'),
+    ('我就试一次（真的）', '我就试一次（真的）'),
+    ('这波算我赢了（？）', '这波算我赢了（？）'),
+    ('早睡（x）早上睡（√）', '早睡（x）早上睡（√）'),
+    ('带飞（×）被带飞（√）', '带飞（×）被带飞（√）'),
+    ('她说“明天见”', '她说“明天见”'),
+])
+async def test_chat_punctuation_matches_history_and_proactive_lines(harness, raw, expected) -> None:
+    chat, context, broker, send, _ = harness
+    await send(raw)
+    assert broker.dispatched[0].segments == [expected]
+    assert chat.memory.working_memory(context.stream.id)[-1].content == f'<say>{expected}</say>'
+    assert _extract_lines(f'<say>{raw}</say>') == [{'text': expected}]
+
+
+async def test_corner_quotes_are_removed_before_repeat_check(harness) -> None:
+    _, _, broker, send, _ = harness
+    await send('那是约定')
+    await send('那是「约定」')
+    assert len(broker.dispatched) == 1
+    assert _blocked()[0]['similarity'] == 1.0

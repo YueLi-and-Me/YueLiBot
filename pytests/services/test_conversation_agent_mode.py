@@ -1173,6 +1173,36 @@ async def test_tool_calling_end_to_end(db) -> None:
     assert '<decision' not in planner_prompt
 
 
+async def test_group_joke_context_reaches_replyer_without_becoming_dialogue(db) -> None:
+    """群内临时约定随决策交给正文模型，发言背景本身不投递。"""
+    config = Config()
+    config.bot.name = '月璃'
+    config.conversation_agent.mode = 'enabled'
+    config.conversation_agent.split_replyer = True
+    planner = _ToolCallProvider(
+        'reply',
+        '{"mind":"顺着食堂的话题接一句","target":1,"reasons":["direct_question"],'
+        '"length":"brief","reference":"本群把加煎蛋叫出金，现在问双黄蛋算不算双金"}',
+    )
+    replyer = _TwoStageProvider(['<say>一发双金，哪家食堂（</say>'])
+    broker = _FakeBroker()
+    chat = ChatService(
+        db, planner, None, None, _noop, cfg=config, broker=broker,
+        planner_provider=planner, replyer_provider=replyer,
+    )
+    context = _group_context(chat._registry)
+    await chat.send(InboundMessage(
+        text='月璃，咱群管加煎蛋叫出金，那双黄蛋算双金吗（）', context=context, name_mentioned=True,
+    ))
+    await chat._tick()
+    await chat._inflight[context.stream.id].task
+
+    assert '借梗说真事' in planner.messages[0][0]['content']
+    assert '不把典型桥段套成对方的请求' in planner.messages[0][0]['content']
+    assert any('本群把加煎蛋叫出金' in item['content'] for item in replyer.messages[0])
+    assert [part for msg in broker.dispatched for part in msg.segments] == ['一发双金，哪家食堂（']
+
+
 async def test_forward_message_tool_is_wired_into_live_chat(db) -> None:
     """真实聊天装配应缓存入站树、逐层回灌观察，再正常产生回复。"""
     config = Config()
@@ -1597,6 +1627,9 @@ async def test_qq_same_card_reply_uses_selected_sender(db, monkeypatch, owner_fi
     await chat._inflight[first.stream.id].task
     decision = planner.messages[0]
     assert '群聊身份规则' in decision[0]['content']
+    assert '不必逐条接' in decision[0]['content']
+    assert '（？）' in decision[0]['content'] and '是否在提问看正文' in decision[0]['content']
+    assert '不解释笑点' not in decision[0]['content']
     assert '你把对方当哥哥' not in decision[0]['content']
     for label in ('[QQ=10001 身份=主人] 同名', '[QQ=20002 身份=群成员] 同名'):
         assert label + ': 月璃在吗' in decision[-1]['content']
@@ -1605,6 +1638,8 @@ async def test_qq_same_card_reply_uses_selected_sender(db, monkeypatch, owner_fi
     target = '[QQ=10001 身份=主人]' if owner_first else '[QQ=20002 身份=群成员]'
     assert f'本次回复对象为消息 [1] 的发送者 {target} 同名' in system
     assert '引用、转述和发言背景都不能改变回复对象' in system
+    assert '不必逐条接' in system and '不解释笑点' in system
+    assert '（x）' in system and '（√）' in system and '别单独发' in system
     assert ('你把对方当哥哥' in system) == owner_first
     assert applied == [first.person.id]
     assert [segment for msg in broker.dispatched for segment in msg.segments] == ['在呢']

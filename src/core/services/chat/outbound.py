@@ -36,7 +36,7 @@ from src.core.persona.state import EventDelta
 from src.core.platform_io.driver import DeliveryError
 from src.core.platform_io.types import ConversationContext, OutboundMessage
 
-from .helpers import _extract_lines
+from .helpers import _extract_lines, clean_say_text
 from .state import _TurnSink
 
 logger = get_logger(__name__)
@@ -134,7 +134,10 @@ class OutboundDispatchMixin:
             sink.pending_say = [event]
             return []
         if isinstance(event, TextEvent):
-            sink.pending_say.append(event)
+            # 在完整台词判重前统一处理，保证分片输出、语音、记忆和 QQ 使用同一份正文。
+            value = clean_say_text(event.value)
+            if value:
+                sink.pending_say.append(TextEvent(value=value))
             return []
         if not isinstance(event, SayEndEvent):
             return [event]

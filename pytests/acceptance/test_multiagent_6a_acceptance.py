@@ -338,10 +338,11 @@ def test_reply_length_template_mapping_has_single_declaration() -> None:
         # 模板指纹随「不再注入关系深度」再更新一次：chat.system.md 删除 {{persona}}
         # 占位符，模板字节改变所以 promptHash 变化；该块原本在空注入时不渲染任何字符，
         # 三个正文哈希仍保持原值。
-        # 本次同步更新事实纪律与篇幅模板，固定三种模式的完整渲染文本和模板指纹。
-        (None, '80c655ff95112405cbfc8247bfbe55fd0e34fe02dac5c363d32e7b5490946112', '70675315'),
-        ('brief', 'a82ca362f87edba4c65afce4180dd48162b1de5bb448784eb91f9965994667c7', '0bc07d83'),
-        ('long', '18f83c3d74c2f6fe1094d5d93c66dccd226fceb9374240cc647333cdd5195c3b', '1afff5ed'),
+        # 同步更新事实纪律与篇幅模板，固定三种模式的完整渲染文本和模板指纹。
+        # 去除身份行的直角引号，明确日常聊天的引号与圆括号用法。
+        (None, '89b75334cff52ae851d3536beed91ee458c6917c9a94b2b565ed7c5b9fcfbb3b', 'b7408971'),
+        ('brief', '993b38682c52670c80bb44bd8fd40535096149c2735a1c04a627f26643fffa39', 'c8aeb6aa'),
+        ('long', '354f6b3bf319eece1228d17b7c79bedee561ce28bcfd8c8ea4b2538135a07e3f', '45abf533'),
     ),
 )
 def test_k_cleanup_keeps_prompt_text_and_hash_identical(
@@ -364,6 +365,8 @@ def test_k_cleanup_keeps_prompt_text_and_hash_identical(
         else ()
     )
 
+    assert '不用直角引号' in prompt and '空括号（）' in prompt
+    assert '不补右括号' in prompt and '意会' in prompt
     assert sha256(prompt.encode('utf-8')).hexdigest() == expected_text_hash
     assert prompt_metadata(
         'chat.system',

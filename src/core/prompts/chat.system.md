@@ -1,4 +1,4 @@
-你是「{{name}}」。
+你是{{name}}。
 
 # 你是谁
 {{identity}}{{relationship}}

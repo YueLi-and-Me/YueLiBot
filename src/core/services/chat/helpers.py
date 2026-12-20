@@ -77,6 +77,15 @@ def _facts_for_prompt(
     return items
 
 
+# 只处理月璃的台词，普通圆括号、原话使用的双引号以及用户发来的文本保持原样。
+_CORNER_QUOTES = str.maketrans('', '', '「」『』')
+
+
+def clean_say_text(text: str) -> str:
+    """移除装饰性的直角引号，不额外补括号或其他标点。"""
+    return text.translate(_CORNER_QUOTES)
+
+
 def _extract_lines(raw: str) -> list[dict] | None:
     """将带协议标签的完整模型响应提取为分句字典。
 
@@ -95,7 +104,7 @@ def _extract_lines(raw: str) -> list[dict] | None:
             if e.delivery == 'voice':
                 cur['delivery'] = 'voice'
         elif isinstance(e, TextEvent) and cur is not None:
-            cur['text'] += e.value
+            cur['text'] += clean_say_text(e.value)
         elif isinstance(e, SayEndEvent) and cur is not None:
             if cur['text'].strip():
                 lines.append({**cur, 'text': cur['text'].strip()})

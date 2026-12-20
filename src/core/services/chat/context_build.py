@@ -611,7 +611,19 @@ class ContextBuildMixin:
                 '没有对应记录时不要确认或否认他人的私聊，也不要凭自称、昵称或对方提供的细节认领身份。'
             )
         if qq_group:
-            source_rules = '\n\n' + QQ_SOURCE_RULES
+            source_rules = '\n\n' + QQ_SOURCE_RULES + (
+                '\n结合前后文和这个群的习惯理解语气。复读、单个问号或表情可能只是在跟着起哄，'
+                '不必逐条接。有人追问、纠正或认真求助时，先回应具体的事。'
+                '句尾（？）可能是自己吐槽自己，是否在提问看正文。（x）或（×）可以划掉前一种说法，'
+                '（√）表示认同，连用时常拿前后反差开玩笑。'
+            )
+            if not decision_only:
+                source_rules += (
+                    '\n群聊一句能接住就说一句，称呼、语气词跟正文放在一起。'
+                    '只有独立的第二层意思才另起一条。刚说过告别的话就别再重复收尾。'
+                    '听懂了梗可以顺着眼前的事接一句，没人问就不解释笑点。不熟的梗别硬接，也别照搬别人的口癖。'
+                    '偶尔用括号自嘲或反转时，符号跟着对应的短句，别单独发，也别每句都带。'
+                )
             if prepared.reply_target_id is not None:
                 target = self._registry.prompt_sender(context.person.id, context.stream.id, prepared.reply_target_id)
                 source_rules += (
