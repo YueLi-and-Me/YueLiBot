@@ -1,8 +1,8 @@
 """对话编排用到的模块级纯函数。
 
 本模块收拢不依赖 ``ChatService`` 实例的转换逻辑：召回事实到提示词条目的组装
-（含同槽冲突的整组补齐）、模型完整响应到分句字典的提取、解析事件到出站分句的
-收集、表情命中到助手历史标签的序列化，以及日程对象到前端字典的转换。
+（含同槽冲突的整组补齐）、模型完整响应到分句字典的提取、
+表情命中到助手历史标签的序列化，以及日程对象到前端字典的转换。
 
 调用方是 ``src.core.services.chat.service``；``_facts_for_prompt`` 另有测试直接引用。
 """
@@ -13,15 +13,12 @@ from html import escape
 from typing import Sequence
 
 from src.core.agent.parser import (
-    ParseEvent,
     ResponseParser,
     SayEndEvent,
     SayEvent,
     TextEvent,
 )
 from src.core.agent.prompt import MemoryFactItem
-from src.core.agent.segmentation import split_into_bubbles
-from src.core.config.schema import TypingConfig
 from src.core.memory.store import MemoryStore, RecalledFact
 from src.core.platform_io.types import StreamKind
 from src.core.schedule.plan import DayPlan
@@ -104,49 +101,6 @@ def _extract_lines(raw: str) -> list[dict] | None:
                 lines.append({**cur, 'text': cur['text'].strip()})
             cur = None
     return lines if lines else None
-
-
-def _collect_outbound_segment(
-    event: ParseEvent,
-    segments: list[str],
-    current: list[str] | None,
-    typing: TypingConfig,
-    *,
-    voice: bool = False,
-) -> list[str] | None:
-    """按解析器识别的 ``say`` 边界收集外部平台正文。
-
-    :param event: 当前解析事件。
-    :param segments: 已完成的分句列表，会被原地追加。
-    :param current: 当前尚未结束的分句片段列表。
-    :param typing: 打字节奏配置，决定一条台词切成几条气泡。
-    :param voice: 语音保留完整台词和标点，不做文字气泡切分。
-
-    :return: 更新后的当前分句片段；收到 ``SayEndEvent`` 后返回 ``None``。
-
-    副作用：
-        可能向 ``segments`` 原地追加一条或多条非空分句，不重新扫描完整响应文本。
-        一个 ``<say>`` 按打字习惯再切成气泡，因此追加条数可能多于 ``<say>`` 数。
-    """
-    if isinstance(event, SayEvent):
-        return []
-    if isinstance(event, TextEvent):
-        if current is None:
-            current = []
-        current.append(event.value)
-        return current
-    if isinstance(event, SayEndEvent):
-        if current is not None:
-            # 在这里切分而不是在投递侧：平台出站、助手历史和控制台渲染共用这份
-            # segments，切分前置才能保证三者看到的气泡完全一致。
-            text = ''.join(current).strip()
-            if voice:
-                if text:
-                    segments.append(text)
-            else:
-                segments.extend(split_into_bubbles(text, typing))
-        return None
-    return current
 
 
 def _emoji_history_markup(items: list[tuple[str, str, int]]) -> str:

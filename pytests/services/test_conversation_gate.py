@@ -17,6 +17,18 @@ from src.core.agent.conversation_gate import (
     GateResult,
     decide_disposition,
 )
+from src.core.agent.reply_necessity import invites_follow_up, only_reaction
+
+
+@pytest.mark.parametrize('marker', ['（？）', '（√）', '（x）', '（×）', '(?)', '（？！）'])
+def test_parenthesized_reaction_preserves_real_questions(marker: str) -> None:
+    assert only_reaction(marker)
+    assert only_reaction('哈哈' + marker)
+    assert not invites_follow_up(marker)
+    assert not invites_follow_up('我可真会早睡' + marker)
+    assert invites_follow_up('还有吗' + marker)
+    assert invites_follow_up('今晚还上线吗' + marker)
+    assert not only_reaction('今晚还上线吗' + marker)
 
 
 def _request(**overrides: Any) -> GateRequest:

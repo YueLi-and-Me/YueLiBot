@@ -16,6 +16,8 @@ from src.core.agent.conversation_gate import (
 from src.core.agent.reply_necessity import (
     PRESENCE_WINDOW_MS,
     frequency_trigger_threshold,
+    invites_follow_up,
+    only_reaction,
     score_reply_necessity,
 )
 from src.core.agent.regex_rule import has_matching_regex_rule
@@ -40,6 +42,32 @@ class BatchGateMixin:
         return has_matching_regex_rule(
             self._cfg.personality.regex_rules, text, context.stream.external_id,
         )
+
+    def group_follow_up_allowed(
+        self, stream_id: int, text: str, reply_count: int, elapsed_ms: int | None,
+    ) -> bool:
+        """入口和批次共用接话节奏，只影响自然窗口和话题延续两种候选。"""
+        previous = self._recent_partners.get(stream_id)
+        if previous is None or elapsed_ms is None:
+            return True
+        if only_reaction(text):
+            return previous.awaiting_answer and not previous.closed
+        if invites_follow_up(text):
+            return True
+        if previous.closed:
+            return False
+        if previous.awaiting_answer:
+            return True
+
+        # 同一人越聊越密时逐渐拉开间隔。换人、间隔较久后重新起算。
+        # 窗口进入最后三分之一时也开始留余量，避免一直抢答到硬上限。
+        # 硬上限仍按轮统计，软间隔另计刚交给平台的多条气泡，给群友留出读完的时间。
+        gap = min(60, 8 * (previous.consecutive - 1) + 4 * (previous.bubble_count - 1))
+        limit = self._cfg.group_chat.max_replies_in_window
+        if limit:
+            pressure = max(0.0, 3 * reply_count / limit - 2)
+            gap = max(gap, 90 * pressure)
+        return elapsed_ms >= gap * 1000
 
     def _batch_gate(
         self,
@@ -109,6 +137,9 @@ class BatchGateMixin:
             pokes_in_window=pokes_in_window,
             reply_to_bot=replied_to_me,
             follow_up_declined=self.follow_up_declined(context.stream.id),
+            follow_up_allowed=self.group_follow_up_allowed(
+                context.stream.id, batch_text, reply_count, last_bot_reply_elapsed_ms,
+            ),
             from_recent_partner=any(
                 self.is_recent_partner(context.stream.id, person_id)
                 for person_id in sender_person_ids

@@ -419,7 +419,7 @@ async def test_entry_gate_and_batch_gate_read_the_same_partner_fact(db) -> None:
             await platform_inbound(PlatformInboundBody(
                 platform='qq', streamKind='group', streamExternalId='86420',
                 senderExternalId=sender, senderNickname=card, senderGroupCard=card,
-                text='哈哈', mentionedMe=False, externalMessageId=f'in-{sender}',
+                text='这部分我也试过', mentionedMe=False, externalMessageId=f'in-{sender}',
             ))
     finally:
         app_state.chat, app_state.registry, app_state.group_chat_config = original
@@ -435,12 +435,12 @@ async def test_entry_gate_and_batch_gate_read_the_same_partner_fact(db) -> None:
 
     for person, expected in ((asker, True), (other, False)):
         batch_gate = chat._batch_gate(
-            person, '哈哈', False, sender_person_ids=[person.person.id],
+            person, '这部分我也试过', False, sender_person_ids=[person.person.id],
         )
         assert ('natural_reply_window' in batch_gate.result.reason_codes) is expected
     # 按场面取批：批内任一发送者是最近回应过的人即放行。
     mixed = chat._batch_gate(
-        other, '哈哈', False, sender_person_ids=[other.person.id, asker.person.id],
+        other, '这部分我也试过', False, sender_person_ids=[other.person.id, asker.person.id],
     )
     assert 'natural_reply_window' in mixed.result.reason_codes
 
@@ -519,3 +519,53 @@ async def test_rendered_protocol_lists_notes_next_to_each_message(db) -> None:
 
     protocol = planner.messages[0][-1]['content']
     assert f'  {message_id} = [QQ=97531 身份=群成员] 小李: 月璃在吗（叫了你的名字）' in protocol
+
+
+def test_group_follow_up_slows_only_ordinary_turns(db) -> None:
+    chat = _tool_chat(db, _Planner([]), _Replyer())
+    context = _group_member(chat._registry, '97531', '小李')
+    stream = context.stream.id
+    person = context.person.id
+    chat._cfg.group_chat.max_replies_in_window = 15
+    chat.memory.append_message(stream, None, 'assistant', '<say>看过了</say>', current_time())
+    for _ in range(4):
+        chat._note_recent_partners(stream, 'reply', [person], last_text='看过了')
+    assert not chat.group_follow_up_allowed(stream, '我也是', 4, 10_000)
+    assert chat.group_follow_up_allowed(stream, '我也是', 4, 30_000)
+    assert not chat.group_follow_up_allowed(stream, '我也是', 14, 30_000)
+    assert chat.group_follow_up_allowed(stream, '那你怎么想？', 14, 1_000)
+    assert chat.group_follow_up_allowed(stream, '在吗', 14, 1_000)
+    assert not chat.group_follow_up_allowed(stream, '哈哈', 4, 60_000)
+    assert not chat.group_follow_up_allowed(stream, '[表情包：微笑]', 4, 60_000)
+    for signal in ('name_mentioned', 'replied_to_me', 'poked_me'):
+        gate = chat._batch_gate(context, '嗯', False, sender_person_ids=[person], **{signal: True})
+        assert gate.result.disposition == 'deliberate'
+    assert chat._batch_gate(context, '嗯', True, sender_person_ids=[person]).result.disposition == 'force'
+    chat._note_recent_partners(stream, 'reply', [person + 1], last_text='嗯')
+    assert chat.group_follow_up_allowed(stream, '我也是', 4, 1_000)
+    chat._note_recent_partners(stream, 'reply', [person], last_text='嗯', bubble_count=3)
+    assert not chat.group_follow_up_allowed(stream, '我也是', 4, 1_000)
+    assert chat.group_follow_up_allowed(stream, '我也是', 4, 9_000)
+
+
+async def test_farewell_and_reaction_do_not_restart_chat(db, monkeypatch) -> None:
+    planner = _Planner([])
+    chat = _tool_chat(db, planner, _Replyer())
+    context = _group_member(chat._registry, '97531', '小李')
+    stream = context.stream.id
+    chat.memory.append_message(stream, None, 'assistant', '<say>晚安！</say>', current_time())
+    chat._note_recent_partners(stream, 'reply', [context.person.id], last_text='今天到这里，晚安！')
+    assert not chat.group_follow_up_allowed(stream, '我也去睡了', 1, 30_000)
+    assert chat.group_follow_up_allowed(stream, '明天几点出发？', 1, 1_000)
+    impressions = []
+
+    async def record_impression(*args):
+        impressions.append(args)
+
+    monkeypatch.setattr(chat, '_conversation_impression', record_impression)
+    await chat.send(InboundMessage(text='我也去睡了', context=context))
+    await _turn(chat, stream)
+    assert impressions == []
+    assert planner.messages == []
+    chat._note_recent_partners(stream, 'reply', [context.person.id], last_text='你也要一起去吗？')
+    assert chat.group_follow_up_allowed(stream, '好', 1, 100)

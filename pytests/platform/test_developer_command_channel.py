@@ -52,6 +52,11 @@ class _ChatSpy:
         del stream_id
         return False
 
+    def group_follow_up_allowed(
+        self, stream_id: int, text: str, reply_count: int, elapsed_ms: int | None,
+    ) -> bool:
+        return True
+
     def is_recent_partner(self, stream_id: int, person_id: int) -> bool:
         del stream_id, person_id
         return False

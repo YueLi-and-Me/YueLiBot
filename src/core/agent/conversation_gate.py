@@ -146,6 +146,8 @@ class GateRequest:
     # 按 Bot 的生效动作维护，按场面取批时批内任一发送者是即为真。跟进窗口只对这些人
     # 放行；进程里还没有生效回合时为假。
     from_recent_partner: bool = False
+    # 只控制两种自动跟进。连续交谈过密或已经告别时，交给普通群消息策略判断。
+    follow_up_allowed: bool = True
     # 正则命中只产生候选机会，不算直接点名，也不绕过睡眠或回复频率上限。
     regex_rule_matched: bool = False
 
@@ -305,7 +307,7 @@ def decide_disposition(request: GateRequest) -> GateResult:
     #   发言的任何人都被抬进来，别人之间的对话因此常被当成在对她说。
     # - 后果：两条跟进信号只对她最近一次生效回合回应过的人追加（speak 之后为全场）；
     #   其他人要靠点名信号或必要性评分进入。点名信号、必要性评分与频率上限都不变。
-    if not request.follow_up_declined and request.from_recent_partner:
+    if request.follow_up_allowed and not request.follow_up_declined and request.from_recent_partner:
         if (
             request.last_bot_reply_elapsed_ms is not None
             and request.last_bot_reply_elapsed_ms <= NATURAL_REPLY_WINDOW_MS

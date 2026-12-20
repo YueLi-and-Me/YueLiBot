@@ -78,7 +78,7 @@ from src.core.agent.cognition import (
 )
 from src.core.agent.conversation import AgentOutcome, ConversationAgent
 from src.core.agent.observer import SceneObserver, SceneSnapshot
-from src.core.agent.conversation_gate import ONGOING_TOPIC_MESSAGE_SPAN
+from src.core.agent.conversation_gate import NATURAL_REPLY_WINDOW_MS, ONGOING_TOPIC_MESSAGE_SPAN
 from src.core.agent.expression import render_expression_habits
 from src.core.agent.impression import ConversationImpressions
 from src.core.agent.jargon import InjectedTerms, lookup_jargon
@@ -108,12 +108,13 @@ from src.core.agent.prompt import (
     render_replyer_protocol,
     render_tool_protocol,
 )
-from src.core.agent.segmentation import typing_delay_seconds
+from src.core.agent.reply_necessity import closes_conversation, invites_follow_up
+from src.core.agent.segmentation import segment_turn
 from src.core.agent.summarize import summarize
 from src.core.awareness.sleep import SleepState
 from src.core.runtime.clock import now as current_time
 from src.core.logging.logger import get_logger
-from src.core.config.schema import Config, TypingConfig
+from src.core.config.schema import Config
 from src.core.mcp.config import McpConfig
 from src.core.mcp.manager import McpManager
 from src.core.llm_models.openai import LlmError
@@ -197,7 +198,6 @@ from .outbound import OutboundDispatchMixin, _send_ref_content_hash
 from .profiles import PersonProfileMixin
 from .scene import SceneObservationMixin
 from .helpers import (
-    _collect_outbound_segment,
     _emoji_history_markup,
     _extract_lines,
     _facts_for_prompt,
@@ -1025,6 +1025,20 @@ class ChatService(
             # 他的这一段已经结束，不再等。按场面取批时批次就是整个缓冲，等的是全场安静。
             # 桌面端是即时对话，不等。
             quiet_ms = int(self._cfg.conversation_agent.reply_quiet_seconds * 1_000)
+            # 同一个人补了短句，特别是刚打断过生成时，多留一点时间收齐下文。
+            # 从本批第一条起限制总等待，避免热闹群里永远等不到全场安静。
+            if quiet_ms and batch[0].context.stream.kind == 'group':
+                latest = batch[-1]
+                if (
+                    len(batch) >= 2 and latest.carries_content
+                    and latest.context.person.id == batch[-2].context.person.id
+                    and len(latest.text) <= 12 and not latest.text.startswith('[')
+                    and not invites_follow_up(latest.text)
+                    and not (latest.mentioned_me or latest.name_mentioned or latest.replied_to_me)
+                ):
+                    quiet_ms += min(2_000, quiet_ms * 2)
+                deadline = batch[0].accepted_at + max(6_000, quiet_ms * 2)
+                quiet_ms = min(quiet_ms, max(0, deadline - latest.accepted_at))
             if (
                 quiet_ms
                 and boundary == len(buffered)
@@ -1600,6 +1614,7 @@ class ChatService(
         control = _TurnControl(
             batch=batch,
             restarts_used=restarts_used,
+            pending_before=self._extended_pending.get(stream_id, 0),
             waited_once=not allow_wait,
         )
         # 立即打断只对 Agent live 回合开放：旧管线与 shadow 没有退回批次的收尾，
@@ -1664,34 +1679,7 @@ class ChatService(
                 )
                 control.sink = sink
                 self._mark_stage(context, CONTEXT, turn_id=turn)
-                # 会话印象要一次模型调用；与取消信号竞速，被打断时不必等它结束。
-                impression_task = asyncio.create_task(
-                    self._conversation_impression(context, now)
-                )
-                if not await self._await_unless_cancelled([impression_task], cancel_event):
-                    impression_task.cancel()
-                    return
-                impression = impression_task.result()
-                prepared_context = self._prepare_turn_context(
-                    context,
-                    trimmed,
-                    now,
-                    inbound.bot_name,
-                    user_message_id_watermark=materialized_batch[-1].message_id,
-                    batch_message_ids=tuple(
-                        message.message_id for message in materialized_batch
-                    ),
-                    batch_person_ids=tuple(dict.fromkeys(
-                        message.context.person.id for message in reversed(materialized_batch)
-                    )),
-                    impression=impression,
-                    turn_id=turn,
-                )
-                # 组装期间可能被新消息打断（会话印象要一次模型调用）；门控之前就退出，
-                # 免得被打断的批次先按旧内容走一遍门控与记账。
-                if cancel_event.is_set():
-                    return
-                render_params: dict[str, dict[str, str]] = {}
+                # 先判定是否需要接话。仅旁观的批次跳过会话印象请求和整套记忆检索。
                 batch_gate = self._batch_gate(
                     context,
                     trimmed,
@@ -1724,6 +1712,36 @@ class ChatService(
                 scope = self._agent_scope(context, batch_gate.result.disposition)
                 if scope != 'live':
                     control.interruptible = False
+                elif batch_gate.result.disposition == 'drop':
+                    await self._handle_live_drop(context, materialized_batch, turn, batch_gate)
+                    return
+                # 会话印象要一次模型调用；与取消信号竞速，被打断时不必等它结束。
+                impression_task = asyncio.create_task(
+                    self._conversation_impression(context, now)
+                )
+                if not await self._await_unless_cancelled([impression_task], cancel_event):
+                    impression_task.cancel()
+                    return
+                impression = impression_task.result()
+                prepared_context = self._prepare_turn_context(
+                    context,
+                    trimmed,
+                    now,
+                    inbound.bot_name,
+                    user_message_id_watermark=materialized_batch[-1].message_id,
+                    batch_message_ids=tuple(
+                        message.message_id for message in materialized_batch
+                    ),
+                    batch_person_ids=tuple(dict.fromkeys(
+                        message.context.person.id for message in reversed(materialized_batch)
+                    )),
+                    impression=impression,
+                    turn_id=turn,
+                )
+                # 组装期间有新消息打断时，本批会退回并恢复原候选计数。
+                if cancel_event.is_set():
+                    return
+                render_params: dict[str, dict[str, str]] = {}
                 if scope == 'shadow':
                     # shadow 只记录 Agent 决策，之后仍走旧管线，可见行为不变。
                     await self._run_shadow_decision(
@@ -1739,9 +1757,6 @@ class ChatService(
                         # signal 口径下本会被 DROP；shadow 阶段不因此唤醒旧管线。
                         return
                 elif scope == 'live':
-                    if batch_gate.result.disposition == 'drop':
-                        await self._handle_live_drop(context, materialized_batch, turn, batch_gate)
-                        return
                     await self._run_conversation_turn(
                         context=context,
                         batch=materialized_batch,
@@ -1863,6 +1878,9 @@ class ChatService(
                     return
 
                 trace.emit('llm_final', turnId=turn, text=assistant_raw)
+                sink.segments, sink.voice_segments = segment_turn(
+                    sink.say_texts, sink.say_voices, self._cfg.typing, group=context.stream.kind == 'group',
+                )
                 if not sink.segments and not sink.emoji_items:
                     await self._finish_empty_reply(context, turn)
                     return
@@ -1910,6 +1928,8 @@ class ChatService(
                     context.stream.id,
                     'reply',
                     (message.context.person.id for message in materialized_batch),
+                    last_text=sink.say_texts[-1] if sink.say_texts else '',
+                    bubble_count=len(sink.segments) + len(sink.emoji_items),
                 )
                 asyncio.create_task(self._maybe_summarize(context.stream.id))
                 asyncio.create_task(
@@ -3835,6 +3855,9 @@ class ChatService(
         # 目标消息，因此共用下面这条持久化与投递路径；_quote_target 对空目标返回
         # None，speak 自然不会挂引用。
         assert outcome.decision.reply is not None
+        sink.segments, sink.voice_segments = segment_turn(
+            sink.say_texts, sink.say_voices, self._cfg.typing, group=context.stream.kind == 'group',
+        )
         if not sink.segments and not sink.emoji_items:
             await self._finish_empty_reply(context, turn)
             return _RoundResult('declined')
@@ -3914,7 +3937,10 @@ class ChatService(
         # 不必再经过回复必要性评分就能进入 Bot 的视野。窗口只对她这次回应的人
         # （speak 时为全场）放行，见 _settle_effective_action。
         self._follow_up_declined.discard(context.stream.id)
-        self._settle_effective_action(context, turn, outcome, senders)
+        self._settle_effective_action(
+            context, turn, outcome, senders, last_text=sink.say_texts[-1] if sink.say_texts else '',
+            bubble_count=len(sink.segments) + len(sink.emoji_items),
+        )
         return _RoundResult('acted')
 
     def _hold_batch_for_wait(
@@ -4124,9 +4150,11 @@ class ChatService(
         batch = control.batch
         buffered = self._buffers.setdefault(stream_id, [])
         buffered[:0] = batch
-        self._extended_pending[stream_id] = (
-            self._extended_pending.get(stream_id, 0) + len(batch)
-        )
+        # 退回后整批还会重新计数。只恢复该批之前的余额，否则连续打断会虚增接话机会。
+        if control.pending_before:
+            self._extended_pending[stream_id] = control.pending_before
+        else:
+            self._extended_pending.pop(stream_id, None)
         restarts = control.restarts_used + 1
         self._reply_restarts[stream_id] = restarts
         if control.waited_once:
@@ -4432,22 +4460,37 @@ class ChatService(
         stream_id: int,
         action: str,
         person_ids: Iterable[int] = (),
+        last_text: str = '',
+        bubble_count: int = 1,
     ) -> None:
         """在一次回应生效后整体替换「最近回应过的人」。
 
         :param stream_id: 目标 stream ID。
         :param action: 生效的终局动作；speak 记为全场，其余记为给定的人。
         :param person_ids: reply / react / poke 的目标消息发送者，旧管线为本批发送者。
+        :param last_text: 最后一段可见正文，用于识别告别和等待对方回答的情形。
+        :param bubble_count: 交给平台的气泡数。动作只计一次，不增加阅读间隔。
         :raises ValueError: 非 speak 动作没有给出任何人。
         副作用：更新进程内的 ``_recent_partners``。
         """
-        if action == 'speak':
-            self._recent_partners[stream_id] = _RecentPartners(everyone=True)
-            return
+        everyone = action == 'speak'
         ids = frozenset(person_ids)
-        if not ids:
+        if not everyone and not ids:
             raise ValueError(f'{action} 生效后没有可记录的回应对象')
-        self._recent_partners[stream_id] = _RecentPartners(everyone=False, person_ids=ids)
+        now = current_time()
+        recent = self._recent_partners.get(stream_id)
+        consecutive = 1
+        if (
+            not everyone and recent is not None and ids == recent.person_ids
+            and not recent.closed and now - recent.responded_at <= NATURAL_REPLY_WINDOW_MS
+        ):
+            consecutive = recent.consecutive + 1
+        self._recent_partners[stream_id] = _RecentPartners(
+            everyone=everyone, person_ids=ids, responded_at=now, consecutive=consecutive,
+            bubble_count=bubble_count,
+            closed=closes_conversation(last_text),
+            awaiting_answer=invites_follow_up(last_text),
+        )
 
     def _settle_effective_action(
         self,
@@ -4455,6 +4498,8 @@ class ChatService(
         turn: int,
         outcome: AgentOutcome,
         senders: Mapping[int, int],
+        last_text: str = '',
+        bubble_count: int = 1,
     ) -> None:
         """终局动作真正生效后，写心理活动并更新「最近回应过的人」。
 
@@ -4464,6 +4509,8 @@ class ChatService(
         :param turn: 回合 ID。
         :param outcome: 已生效的 Agent 结果。
         :param senders: 本回合可选消息 ID 到发送者人物 ID 的映射。
+        :param last_text: 实际回复的末段正文，非发言动作留空。
+        :param bubble_count: 成功提交给平台的气泡数。
         :raises KeyError: 目标消息不在 ``senders`` 内。
         副作用：写 meta 表的心理活动记录，更新进程内回应对象。
         """
@@ -4476,6 +4523,7 @@ class ChatService(
             context.stream.id,
             decision.action,
             (senders[target] for target in decision.target_message_ids),
+            last_text=last_text, bubble_count=bubble_count,
         )
 
     @property
@@ -4581,14 +4629,6 @@ class ChatService(
             if context.stream.platform == 'desktop':
                 self._track_speech(context, event, sink.turn)
                 await self._emit_parse_event(context, sink.turn, event)
-            if isinstance(event, SayEvent):
-                sink.current_say_voice = event.delivery == 'voice'
-            before_count = len(sink.segments)
-            sink.segment = _collect_outbound_segment(
-                event, sink.segments, sink.segment, self._cfg.typing,
-                voice=sink.current_say_voice,
-            )
-            sink.voice_segments.extend([sink.current_say_voice] * (len(sink.segments) - before_count))
 
     async def _emit(self, stream_id: int, channel: str, payload: Any) -> None:
         """向客户端推送事件并隔离推送层异常。

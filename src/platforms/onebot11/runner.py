@@ -1170,6 +1170,9 @@ class OneBot11Runner:
         :raises Exception: 传输层发生未被发送错误处理分支覆盖的异常。
         副作用：持续读取主体 WebSocket，并向协议端发送 action；单条发送失败只记录日志。
         """
+        # 用单调时钟记录每个会话最后一次成功发送。入队、生成完成都早于实际发送。
+        loop = asyncio.get_running_loop()
+        last_sent: Dict[int, float] = {}
         async for outbound in self._backend.iter_outbound():
             if isinstance(outbound, BackendReaction):
                 await self._apply_reaction(outbound)
@@ -1202,14 +1205,14 @@ class OneBot11Runner:
                 target = _qq_number(outbound.stream_external_id, target_label)
                 delays = _batch_delays_seconds(outbound)
                 for index, message_segments in enumerate(message_batches):
-                    # 打字节奏由主体按人格配置算好，适配器只负责照做；首项恒为 0，
-                    # 因为模型生成本身已经占了十几秒，Bot 在对方视角里早就在打字了。
-                    #
-                    # 等待发生在出站消费循环内，会顺带推迟其它 stream 的这一轮
-                    # 投递。选择阻塞而不是并发发送，是为了保住同一 stream 内的
-                    # 气泡顺序；单轮总延迟在十秒量级，对聊天节奏可以接受。
-                    if index < len(delays) and delays[index] > 0:
-                        await asyncio.sleep(delays[index])
+                    # 后续气泡按主体给出的打字时间串行投递，保持同一会话内的顺序。
+                    # 首条只补足跨轮间隔。模型生成、队列等待期间已经过去的时间都算在内。
+                    delay = delays[index]
+                    if index == 0:
+                        previous = last_sent.get(outbound.stream_id)
+                        delay = 0.0 if previous is None else delay - (loop.time() - previous)
+                    if delay > 0:
+                        await asyncio.sleep(delay)
                     await self._transport.call_action(
                         action,
                         {
@@ -1217,6 +1220,7 @@ class OneBot11Runner:
                             'message': message_segments,
                         },
                     )
+                    last_sent[outbound.stream_id] = loop.time()
             except (ActionError, asyncio.TimeoutError) as exc:
                 logger.error(
                     'QQ 消息发送失败',

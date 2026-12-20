@@ -722,6 +722,9 @@ async def platform_inbound(body: PlatformInboundBody) -> JSONResponse:
     regex_rule_matched = (
         not body.poked_me and app_state.chat.regex_rule_matches(context, body.text)
     )
+    follow_up_allowed = app_state.chat.group_follow_up_allowed(
+        context.stream.id, body.text, reply_count, last_bot_reply_elapsed_ms,
+    )
     gate_result = decide_disposition(GateRequest(
         stream_kind=context.stream.kind,
         mentioned_me=body.mentioned_me,
@@ -740,6 +743,7 @@ async def platform_inbound(body: PlatformInboundBody) -> JSONResponse:
         # 门控态会与真正生效的批次判定不一致，现场无法据事件还原真实路径。
         follow_up_declined=app_state.chat.follow_up_declined(context.stream.id),
         from_recent_partner=from_recent_partner,
+        follow_up_allowed=follow_up_allowed,
         regex_rule_matched=regex_rule_matched,
     ))
     plain_group_deferred = (
@@ -773,6 +777,7 @@ async def platform_inbound(body: PlatformInboundBody) -> JSONResponse:
         maxRepliesInWindow=group_chat.max_replies_in_window,
         naturalReplyElapsedMs=last_bot_reply_elapsed_ms,
         fromRecentPartner=from_recent_partner,
+        followUpAllowed=follow_up_allowed,
         **gate_result.as_trace(),
     )
     if gate_result.disposition == 'drop' and not plain_group_deferred:

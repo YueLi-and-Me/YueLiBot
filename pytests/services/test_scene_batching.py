@@ -690,3 +690,34 @@ class TestPresence:
 
 def test_scene_batching_is_on_by_default() -> None:
     assert Config().conversation_agent.scene_batching is True
+
+
+async def test_short_follow_ups_share_one_retry(db, monkeypatch) -> None:
+    """同一人打断后相隔三秒补齐短句，整批只重来一次。"""
+    clock = {'now': 1_800_000_000_000}
+    monkeypatch.setattr(chat_service_module, 'current_time', lambda: clock['now'])
+    provider = _Provider([[], [_reply('我跟上了')]], hang_calls=(0,))
+    broker = _RecordingBroker()
+    chat = _chat(db, provider, broker, quiet=1.5)
+    person = _person(chat._registry, '97531', '小李')
+    stream = person.stream.id
+
+    async def follow_up() -> None:
+        clock['now'] += 1_500
+        await chat.send(InboundMessage(text='快跑', context=person))
+
+    provider.before_call[0] = follow_up
+    await chat.send(_mention(person))
+    chat._extended_pending[stream] = 2
+    clock['now'] += 1_500
+    await _run_turn(chat, stream)
+    assert chat._extended_pending[stream] == 2
+    clock['now'] += 3_200
+    await chat._tick()
+    assert stream not in chat._inflight
+    await chat.send(InboundMessage(text='下雨了', context=person))
+    clock['now'] += 3_500
+    await _run_turn(chat, stream)
+    assert list(_user_inputs_by_turn().values())[-1] == ['@月璃 看这个', '快跑', '下雨了']
+    assert _segments(broker) == [['我跟上了']]
+    assert not chat._buffers.get(stream)

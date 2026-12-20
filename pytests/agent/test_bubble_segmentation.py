@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from src.core.agent.segmentation import split_into_bubbles, typing_delay_seconds
+from src.core.agent.segmentation import segment_turn, split_into_bubbles, typing_delay_seconds
 from src.core.config.schema import TypingConfig
 
 TYPING = TypingConfig()
@@ -48,6 +48,13 @@ def test_consecutive_marks_stay_together() -> None:
     assert split_into_bubbles('哈？！你认真的吗', TYPING) == ['哈？！你认真的吗']
 
 
+def test_parenthesized_punctuation_does_not_split_a_bubble() -> None:
+    """即使超出目标长度，括号内的问号也不是断句点。"""
+    config = TypingConfig(bubble_target_chars=10, max_bubbles_per_say=3)
+    text = '今天也是早睡（？）早起的健康作息'
+    assert split_into_bubbles(text, config) == [text]
+
+
 def test_text_without_separators_is_left_intact() -> None:
     """没有断句点时宁可留成一条长气泡，也不在句子中间硬断。"""
     text = '这一整句话完全没有任何标点符号所以切不开只能整条留着不动它'
@@ -81,3 +88,37 @@ def test_typing_delay_is_capped() -> None:
 def test_empty_text_needs_no_wait() -> None:
     """空文本不产生等待，避免在没有内容时白白拖延投递。"""
     assert typing_delay_seconds('', TYPING) == 0.0
+
+def test_short_lead_and_tail_stay_with_main_sentence() -> None:
+    """短称呼、感叹和句尾语气词不能独占气泡。"""
+    for line in (
+        '怎么啦，刚刚那条消息不是已经发出去了吗？',
+        '你说的那个文件我刚才好像真的已经看到了，等等！',
+        '学长，我们今天一起去食堂吃饭吧',
+    ):
+        assert split_into_bubbles(line, TYPING) == [line]
+
+
+def test_quotes_and_explicit_group_says_are_preserved() -> None:
+    text = '他说「今天先回家，明天再继续」，我觉得这样确实比较好'
+    assert split_into_bubbles(text, TYPING) == ['他说「今天先回家，明天再继续」', '我觉得这样确实比较好']
+    lines = [text, '今天先到这里，明天回去之后再看看还有什么需要调整的地方']
+    assert segment_turn(lines, [False, False], TYPING, group=True) == (lines, [False, False])
+
+
+def test_group_turn_limits_only_text_and_keeps_voice_order() -> None:
+    texts = ['第一句', '第二句', '语音。', '第四句', '第五句']
+    segments, flags = segment_turn(texts, [False, False, True, False, False], TYPING, group=True)
+    assert flags == [False, True, False]
+    assert segments[1] == '语音。'
+    assert ''.join(segments).replace('\n', '') == ''.join(texts)
+    assert len(segment_turn(texts, [False] * 5, TYPING, group=True)[0]) == 2
+    assert len(segment_turn(texts, [False] * 5, TYPING, group=False)[0]) == 5
+
+
+def test_max_bubbles_is_a_hard_limit() -> None:
+    config = TypingConfig(bubble_target_chars=10, max_bubbles_per_say=2)
+    text = '第一件事已经处理过了，第二件事也确认过了，第三件事明天处理，第四件事等通知'
+    bubbles = split_into_bubbles(text, config)
+    assert len(bubbles) == 2
+    assert '，'.join(bubbles) == text

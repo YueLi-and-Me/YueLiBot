@@ -70,12 +70,12 @@ trigger_mode = "reply_necessity" # signal 沿用原口径；frequency 按发言�
 frequency_talk_value = 0.6 # frequency 模式的消息条数尺度，必须大于 0 且不超过 1。
 reply_necessity_threshold = 80 # reply_necessity 模式的评分阈值，0~100。
 max_cognitive_rounds = 4 # 一个回合内允许的认知轮次上限；每一轮都可能发起一次模型调用。
-reply_quiet_seconds = 1.5 # 开始回复前等待后续消息的秒数，设为 0 不等待。按人取最后一条消息，开启 scene_batching 后按全群最后一条计时。每轮最多延后所设时长，桌面端不等待。
+reply_quiet_seconds = 1.5 # 开始回复前等待后续消息的秒数，设为 0 不等待。按人取最后一条消息，开启 scene_batching 后按全群最后一条计时。群聊中同一人连发短句时最多额外等待 2 秒，桌面端不等待。
 max_reply_restarts = 1 # 生成期间收到补充文字、图片、视频或聊天记录，允许合并后重新生成的次数。关闭 scene_batching 时只看同一发送者，开启时看全群。表情包和戳一戳不计入，0 表示不重来。
 scene_batching = true # 启用行动决策时，将多名群友接连发来的消息一起处理。关闭后按发送者分别处理。
 
 [typing] # 打字节奏：控制消息如何分成气泡，以及每条发送前等多久。
-bubble_target_chars = 18 # 先按标点切成最小片段，再合并到接近该长度为止；必须大于 0。
+bubble_target_chars = 18 # 按标点选择接近目标长度的断点，尽量保留完整短句和引语。群聊中已分段的回复不再逐段拆分。
 max_bubbles_per_say = 5 # 每段 <say> 最多拆成几个气泡，至少为 1。达到上限时会合并片段。
 delay_enabled = true # 关闭后多条气泡会连续发出。
 chinese_char_seconds = 0.28 # 每个汉字增加的等待秒数。

@@ -110,6 +110,11 @@ class _Chat:
     def follow_up_declined(self, stream_id: int) -> bool:
         return self.declined
 
+    def group_follow_up_allowed(
+        self, stream_id: int, text: str, reply_count: int, elapsed_ms: int | None,
+    ) -> bool:
+        return True
+
     def is_recent_partner(self, stream_id: int, person_id: int) -> bool:
         return self.recent_partner
 

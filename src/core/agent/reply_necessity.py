@@ -40,6 +40,9 @@ QUESTION_TERMS = ("怎么", "如何", "为什么", "有没有")
 STRONG_REQUEST_TERMS = ("帮我", "帮忙", "能不能", "可以吗", "要不要")
 SHORT_REACTIONS = frozenset({"哈哈", "哈哈哈", "草", "笑死", "好", "嗯", "啊", "哦", "6", "666", "？", "?"})
 
+# 只在判断语气时摘掉末尾的符号括号，保留原文给模型理解自嘲、反转等用法。
+_TONE_SUFFIX = re.compile(r'[（(][√✓xX×？?！!]+[）)]$')
+
 # 内容信号权重按默认阈值 80 标定：问题 30 + 请求 30 + 两档长度共 20，
 # 使一条真正值得回复且写清来意的无点名群消息无需积压即可达线。
 QUESTION_SCORE = 30
@@ -67,6 +70,10 @@ def frequency_trigger_threshold(talk_value: float) -> int:
     if not 0.0 < talk_value <= 1.0:
         raise ValueError('发言频率预算必须大于 0 且不超过 1')
     return max(1, int(ceil(1.0 / talk_value)))
+
+
+def _without_tone_suffix(text: str) -> str:
+    return _TONE_SUFFIX.sub('', text).rstrip()
 
 
 def _is_question(text: str) -> bool:
@@ -109,18 +116,45 @@ def _short_reaction(texts: Sequence[str]) -> bool:
     """判断批次是否基本由短反应或表情占位组成。
 
     含任何超过 8 字符的文本即不算短反应，其余情况要求每条都在
-    ``SHORT_REACTIONS`` 内；批次没有有效文本时按短反应处理，避免空批次
+    ``SHORT_REACTIONS`` 内或仅含句尾语气符号；批次没有有效文本时按短反应处理，避免空批次
     拿到内容分。
 
     :param texts: 本批清洗后的候选文本。
     :return: 基本为短反应时为 ``True``。
     """
-    normalized = [" ".join(text.split()).strip() for text in texts if text.strip()]
+    normalized = [_without_tone_suffix(" ".join(text.split())) for text in texts if text.strip()]
     if not normalized:
         return True
     if any(len(text) > 8 for text in normalized):
         return False
-    return all(text in SHORT_REACTIONS for text in normalized)
+    return all(not body or body in SHORT_REACTIONS for body in normalized)
+
+
+def invites_follow_up(text: str) -> bool:
+    """最近的聊天对象提出问题或请求时，保留正常接话机会。"""
+    return any(
+        _is_question(line) or _request_reason(line)
+        or re.fullmatch(r'[\u4e00-\u9fff]{1,3}[吗呢？?][？?]*', line)
+        for line in map(_without_tone_suffix, text.strip().splitlines())
+        if not line.startswith(('[回复 ', '[表情', '@'))
+    )
+
+
+def only_reaction(text: str) -> bool:
+    """只含附和、问号或表情时，避免自动为上一轮再补一条。"""
+    lines = text.strip().splitlines()
+    return bool(lines) and all(
+        _short_reaction([line]) or re.fullmatch(r'[？?！!]+|\[表情(?:包)?[^\]]*\]', line)
+        for line in lines
+    )
+
+
+def closes_conversation(text: str) -> bool:
+    """只识别句末明确的告别，避免把讨论睡眠、转述晚安当作结束。"""
+    return bool(re.search(
+        r'(?:晚安|回头聊|下次聊|先不聊了|我先睡了|我去睡了|拜拜|再见)[啦啊呀哦咯哈～~。！!…]*$',
+        text.strip(),
+    ))
 
 
 def _pressure_score(pending_count: int, backlog_scale: int) -> int:
@@ -199,7 +233,7 @@ def score_reply_necessity(
 
     content_score = 0
     content_reasons: list[str] = []
-    if any(_is_question(text) for text in cleaned):
+    if any(_is_question(_without_tone_suffix(text)) for text in cleaned):
         content_score += QUESTION_SCORE
         content_reasons.append("问题")
     request_reason = _request_reason(combined)

@@ -755,7 +755,26 @@ class ContextBuildMixin:
         副作用：调用向量与表达模型，并强化最终实际用于回复的事实 ID；正则规则
             注入时回写冷却表并发 ``regex_rule`` 事件。
         """
-        query_embedding = await self._vector.embed_query(prepared.query)
+        # 向量检索和表达选择只依赖已定的目标与历史，可以同时请求。中断时回收另一个
+        # 任务，并原样传播失败，避免后台任务继续写入本轮的表达记录。
+        used_at = current_time()
+        selection = self._pick_expression_habits(
+            prepared.context, prepared.query, prepared.raw_history, signal,
+            now=used_at, responded=responded_message, reference=reference,
+        )
+        if self._expression_selector is None:
+            samples = await selection
+            query_embedding = await self._vector.embed_query(prepared.query)
+        else:
+            embedding_task = asyncio.create_task(self._vector.embed_query(prepared.query))
+            expression_task = asyncio.create_task(selection)
+            try:
+                query_embedding, samples = await asyncio.gather(embedding_task, expression_task)
+            except (Exception, asyncio.CancelledError):
+                embedding_task.cancel()
+                expression_task.cancel()
+                await asyncio.gather(embedding_task, expression_task, return_exceptions=True)
+                raise
         limit = int(tuned_value('fact_recall_limit', self._fact_recall_limit))
         candidates: list[RecalledFact] = list(prepared.fact_candidates)
         if query_embedding is not None:
@@ -775,17 +794,7 @@ class ContextBuildMixin:
             ))
         facts = self.memory.rank_recalled_facts(candidates, query_embedding, limit)
         self.memory.reinforce_recalled_facts(facts, prepared.now)
-        # 表达方式回写 last_used_at 与正则规则回写冷却表共用这一个时钟值。
-        used_at = current_time()
-        samples = await self._pick_expression_habits(
-            prepared.context,
-            prepared.query,
-            prepared.raw_history,
-            signal,
-            now=used_at,
-            responded=responded_message,
-            reference=reference,
-        )
+        # 表达方式回写 last_used_at 与正则规则回写冷却表共用同一个时钟值。
         # 正则规则拼在表达方式那块后面，进同一个 expression_habits 参数。
         expression_habits = render_expression_habits(
             samples,

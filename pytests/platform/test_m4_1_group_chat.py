@@ -613,3 +613,33 @@ async def test_text_and_emoji_are_sent_as_separate_qq_messages(tmp_path: Path) -
             }],
         }),
     ]
+
+
+@pytest.mark.asyncio
+async def test_turn_gap_uses_last_success_in_same_stream(monkeypatch) -> None:
+    """跨轮只补足上一条成功发出后缺少的间隔，其他群和已空闲的群无需等待。"""
+    # 两轮之间已经过去的时间应精确抵扣。用模拟时钟避免依赖机器负载。
+    clock = iter([10.0, 10.1, 10.5, 11.8, 16.0, 16.1, 16.2, 16.3])
+    waits: List[float] = []
+
+    async def record_sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr(runner_module.asyncio, 'sleep', record_sleep)
+    backend = _RecordingBackend(outbound=[
+        BackendOutbound(
+            stream_id=stream, stream_kind='group', stream_external_id=str(80000 + stream),
+            segments=['在呢'], batch_delays_ms=(delay,),
+        )
+        for stream, delay in [(2, 1800), (3, 1800), (2, 1800), (2, 1800), (2, 0)]
+    ])
+    transport = _RecordingActionTransport()
+    runner = OneBot11Runner(
+        _document(GroupAccessConfig(mode='whitelist', list=['80002', '80003'])),
+        backend_port=1, token='backend-secret', transport=transport, backend=backend,
+    )
+    with monkeypatch.context() as timing:
+        timing.setattr(runner_module.asyncio.get_running_loop(), 'time', lambda: next(clock))
+        await runner._consume_backend_outbound()
+    assert len(transport.actions) == 5
+    assert waits == [pytest.approx(1.3)]

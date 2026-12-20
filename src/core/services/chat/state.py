@@ -161,10 +161,8 @@ class _TurnSink:
     side_effects: list[dict] = field(default_factory=list)
     # 非桌面平台的出站正文。
     segments: list[str] = field(default_factory=list)
-    segment: list[str] | None = None
     # 与最终气泡逐项对齐；语音台词不再按打字标点切成多个片段。
     voice_segments: List[bool] = field(default_factory=list)
-    current_say_voice: bool = False
     # 完整 say 通过护栏后才进入桌面、语音及气泡切分；历史保留原始台词边界。
     pending_say: List[ParseEvent] = field(default_factory=list)
     say_markup: List[str] = field(default_factory=list)
@@ -187,6 +185,8 @@ class _TurnControl:
     batch: List[_BufferedMessage]
     # 本批已因新内容重来的次数；达到 conversation_agent.max_reply_restarts 后不再打断。
     restarts_used: int
+    # 回合被打断时恢复取批前的候选数，退回的消息由下一次取批计入一次。
+    pending_before: int = 0
     # 这批消息此前是否已经用过一次「先等等」；退回缓冲时一并带回，合并后的回合不能再等。
     waited_once: bool = False
     # 为真时新到的内容会立即中止本回合；动作定下后置假，之后的新消息交给投递前复核。
@@ -309,6 +309,11 @@ class _RecentPartners:
 
     everyone: bool
     person_ids: FrozenSet[int] = frozenset()
+    responded_at: int = 0
+    consecutive: int = 1
+    bubble_count: int = 1
+    closed: bool = False
+    awaiting_answer: bool = False
 
 
 @dataclass(frozen=True)

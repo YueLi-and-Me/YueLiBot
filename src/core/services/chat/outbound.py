@@ -3,8 +3,8 @@
 本 mixin 把解析器产出的事件落成实际动作：心情与承诺等副作用写库、台词按打字
 节奏切成气泡逐条投递、引用目标解析、以及非桌面平台的出站发送与节奏延时。
 
-切分放在这里而不是投递侧：平台出站、助手历史与控制台渲染共用同一份 segments，
-切分前置才能保证三者看到的气泡完全一致。
+切分放在整轮台词通过护栏之后，平台出站与控制台渲染共用同一份 segments。
+历史保留原始台词边界，避免展示层的断句影响记忆。
 
 由 ``ChatService`` 继承，依赖它的 ``_broker`` / ``_memory`` / ``_persona`` 等属性。
 """
@@ -452,18 +452,14 @@ class OutboundDispatchMixin:
 
         :param segments: 已按打字习惯切分的气泡文本。
         :param emoji_count: 排在文字之后的表情包张数。
-        :return: 与「每条文字一批、每张表情包一批」逐项对齐的毫秒停顿；首项恒为
-            0，因为模型生成本身已经占用了十几秒，Bot 在对方视角里早就在打字了。
+        :return: 每条文字、每张表情各一项。首项是跨轮最短间隔，适配器扣除
+            上次成功发送后已经过去的时间，空闲会话立即发送。
         """
         typing = self._cfg.typing
-        text_delays = [
-            0 if index == 0 else int(typing_delay_seconds(segment, typing) * 1000)
-            for index, segment in enumerate(segments)
-        ]
-        # 表情包不逐字打，用固定的挑图时间；整轮只有表情包时同样不等第一条。
+        delays = [int(typing_delay_seconds(segment, typing) * 1000) for segment in segments]
+        # 表情包不逐字打，用固定的挑图时间。跨轮只留阅读停顿，避免重等整句打字时间。
         emoji_delay = int(typing.emoji_pick_seconds * 1000) if typing.delay_enabled else 0
-        emoji_delays = [emoji_delay] * emoji_count
-        delays = text_delays + emoji_delays
-        if delays:
-            delays[0] = 0
+        delays.extend([emoji_delay] * emoji_count)
+        if delays and typing.delay_enabled:
+            delays[0] = min(int(typing.max_delay_seconds * 1000), max(1200, min(2500, delays[0])))
         return tuple(delays)

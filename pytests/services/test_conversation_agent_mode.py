@@ -329,6 +329,8 @@ async def test_long_say_is_delivered_as_several_bubbles(db) -> None:
     await chat._inflight[context.stream.id].task
 
     assert len(broker.dispatched) == 1
+    assert 1200 <= broker.dispatched[0].batch_delays_ms[0] <= 2500
+    assert chat._recent_partners[context.stream.id].bubble_count == 2
     assert broker.dispatched[0].segments == [
         '不过某人不是连额度都没了吗',
         '哪来的1314，梦里啥都有',
@@ -1735,3 +1737,38 @@ async def test_prioritized_rule_does_not_take_over_other_targets(db, must_reply:
     assert chat._regex_rule_cooldowns == {}
     if must_reply:
         assert '本次回复对象为消息 [2] 的发送者 [QQ=20002' in replyer.messages[0][0]['content']
+
+
+async def test_group_reply_starts_expression_and_embedding_together(db, monkeypatch) -> None:
+    """两个准备步骤互等启动信号，串行执行时无法完成回复。"""
+    config = Config()
+    config.bot.name = '月璃'
+    config.conversation_agent.mode = 'enabled'
+    provider = _ScriptedProvider([[
+        '<decision action="reply" mind="测试想法" targets="1" reasons="direct_question" length="brief"/>',
+        '<say>我在</say>',
+    ]])
+    broker = _FakeBroker()
+    chat = ChatService(
+        db, provider, None, None, _noop, cfg=config, broker=broker, expression_provider=provider,
+    )
+    embedding = asyncio.Event()
+    expression = asyncio.Event()
+
+    async def embed_query(query: str) -> None:
+        embedding.set()
+        await asyncio.wait_for(expression.wait(), timeout=1)
+
+    async def pick_expression(*args: Any, **kwargs: Any) -> List[Any]:
+        expression.set()
+        await asyncio.wait_for(embedding.wait(), timeout=1)
+        return []
+
+    monkeypatch.setattr(chat._vector, 'embed_query', embed_query)
+    monkeypatch.setattr(chat, '_pick_expression_habits', pick_expression)
+    context = _group_context(chat._registry)
+    await chat.send(InboundMessage(text='月璃在吗', context=context, name_mentioned=True))
+    await chat._tick()
+    await chat._inflight[context.stream.id].task
+    assert embedding.is_set() and expression.is_set()
+    assert broker.dispatched[0].segments == ['我在']
