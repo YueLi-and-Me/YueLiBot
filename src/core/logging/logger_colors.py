@@ -29,6 +29,7 @@ MODULE_COLORS: Dict[str, Tuple[str, bool]] = {
     # QQ 适配器
     "platforms.onebot11.host": ("#ffafd7", True),
     "platforms.onebot11.backend": ("#d787ff", True),
+    "platforms.onebot11.group_history": ("#87afff", False),
     "platforms.onebot11.cards": ("#ff87d7", False),
     "platforms.onebot11.forward": ("#ff87af", False),
     "platforms.onebot11.xml_cards": ("#ff8787", False),
@@ -151,6 +152,7 @@ MODULE_ALIASES: Dict[str, str] = {
     "api.ws": "事件推流",
     "platforms.onebot11.host": "QQ适配宿主",
     "platforms.onebot11.backend": "QQ主体",
+    "platforms.onebot11.group_history": "共同群回忆",
     "platforms.onebot11.cards": "QQ卡片解析",
     "platforms.onebot11.forward": "QQ转发解析",
     "platforms.onebot11.xml_cards": "XML 卡片",

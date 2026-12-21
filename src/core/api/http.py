@@ -52,6 +52,7 @@ from src.core.observe.source import source_label
 from src.core.observe.stages import GATED, RECEIVED
 from src.core.observe.store import current_stages, event_store, search_events
 from src.core.platform_io.forward import forward_tree_from_payload
+from src.core.platform_io.group_history import SharedGroupHistory
 from src.core.platform_io.types import InboundMessage, OutboundMessage, VideoSource
 from src.core.prompts.registry import (
     delete_prompt_override,
@@ -137,6 +138,7 @@ class PlatformInboundBody(BaseModel):
         default_factory=list,
         alias='forwardMessages',
     )
+    shared_group_history: SharedGroupHistory | None = Field(default=None, alias='sharedGroupHistory')
     # 旧协议字段：已下载的 Base64 附件；新适配器只应提交 imageSources。
     images: List[InboundImageBody] = Field(default_factory=list, alias='imageSegments')
 
@@ -871,6 +873,7 @@ async def platform_inbound(body: PlatformInboundBody) -> JSONResponse:
         replied_to_me=body.replied_to_me,
         name_mentioned=name_mentioned,
         authored_text=body.authored_text,
+        shared_group_history=body.shared_group_history,
     ))
     return JSONResponse({
         'streamId': context.stream.id,

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Tuple
 
 from src.core.platform_io.forward import ForwardMessageTree
+from src.core.platform_io.group_history import SharedGroupHistory
 from src.core.platform_io.types import VideoSource
 
 from .config import GroupAccessConfig, PrivateAccessConfig
@@ -83,6 +84,8 @@ class QqInboundEvent:
     # ``forward`` 段经 get_forward_msg 解析后的完整根树；正文仍保留稳定占位符，
     # 主体用内部消息编号和路径按需读取。
     forward_messages: Tuple[ForwardMessageTree, ...] = ()
+    # 仅本次私聊查询使用，不与入站正文合并。
+    shared_group_history: SharedGroupHistory | None = None
 
 
 def build_poke_inbound_event(

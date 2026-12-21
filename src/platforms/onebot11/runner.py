@@ -38,6 +38,7 @@ from .forward import (
     unreadable_forward_tree,
 )
 from .forward_archive import archive_request, expand_archive, needs_archive
+from .group_history import shared_group_history
 from .segments import (
     FORWARD_PLACEHOLDER,
     FORWARD_UNREADABLE_PLACEHOLDER,
@@ -1143,6 +1144,11 @@ class OneBot11Runner:
             # 合并转发树只解析结构，不下载媒体；解析完成后与消息一起提交主体，
             # 主体再按内部消息 ID 建立会话隔离的逐层读取缓存。
             event = await self._resolve_forward_messages(payload, event)
+            history = await shared_group_history(
+                self._transport, event, self._config.group.list, self_id, payload.get('time'),
+            )
+            if history is not None:
+                event = replace(event, shared_group_history=history)
             try:
                 await self._backend.submit_inbound(event)
             except httpx.ReadTimeout as exc:

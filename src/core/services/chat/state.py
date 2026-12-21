@@ -20,6 +20,7 @@ from src.core.agent.conversation_gate import GateResult
 from src.core.agent.parser import ParseEvent
 from src.core.memory.store import RecalledFact
 from src.core.observe import events as trace
+from src.core.platform_io.group_history import SharedGroupHistory
 from src.core.platform_io.types import ConversationContext, VideoSource
 
 
@@ -112,6 +113,8 @@ class _BufferedMessage:
     # 戳一戳或只 @ 一下时为假。回复生成期间发送者补发此类消息时，当前回合回复作废并与之
     # 合并，见 ChatService._sender_added_content_meanwhile。
     carries_content: bool = False
+    # 仅本次私聊查询使用，不与入站正文合并。
+    shared_group_history: SharedGroupHistory | None = None
 
 
 @dataclass(frozen=True)

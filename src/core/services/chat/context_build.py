@@ -39,6 +39,7 @@ from src.core.memory.store import RecalledFact, StoredMessage
 from src.core.memory.tuning import apply_pool_percentile, tuned_value
 from src.core.observe import events as trace
 from src.core.observe.stages import EXPRESSION
+from src.core.platform_io.group_history import SharedGroupHistory
 from src.core.platform_io.registry import QQ_SOURCE_RULES, qq_message_text
 from src.core.platform_io.types import ConversationContext
 from src.core.runtime.clock import now as current_time
@@ -415,6 +416,7 @@ class ContextBuildMixin:
         impression: str | None = None,
         turn_id: int | None = None,
         batch_person_ids: tuple[int, ...] = (),
+        shared_group_history: SharedGroupHistory | None = None,
     ) -> _PreparedTurnContext:
         """组装不依赖模型调用的完整回合上下文。
 
@@ -422,6 +424,7 @@ class ContextBuildMixin:
         :param query: 当前用户文本。
         :param now: 当前毫秒时间戳。
         :param platform_bot_name: 当前平台登录昵称；仅用于当前入站消息的称呼匹配。
+        :param shared_group_history: 入站时由适配器核验的共同群消息摘录，仅限当前私聊批次。
         :param user_message_id_watermark: 可选的本批末条用户消息 ID；用于隔离后来落库的用户消息。
         :param batch_message_ids: 可选的本批用户消息主键；用于把上一回合回复
             插回当前批之前的正确历史位置。
@@ -542,7 +545,7 @@ class ContextBuildMixin:
             ),
             episodes=[episode.summary for episode in episodes],
             group_reply_context=recall_group_replies(
-                self._db, context, query, now, user_message_id_watermark,
+                self._db, context, query, now, user_message_id_watermark, history=shared_group_history,
             ) if not set(batch_person_ids).difference({context.person.id}) else '',
             # 多人同批时尚未选定回复对象，不把某个人的转述提供给整批。
             relay_context=recall_relays(

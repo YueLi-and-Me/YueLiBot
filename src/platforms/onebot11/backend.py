@@ -204,6 +204,8 @@ class BackendClient:
             'emojiLikedMe': event.emoji_liked_me,
         }
         # 空集合不发送新字段，保持旧适配器报文与既有精确载荷测试不变。
+        if event.shared_group_history is not None:
+            body['sharedGroupHistory'] = event.shared_group_history.model_dump(mode='json')
         if event.forward_messages:
             body['forwardMessages'] = [
                 forward_tree_to_payload(tree) for tree in event.forward_messages

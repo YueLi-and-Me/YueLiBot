@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import List, Literal, Tuple
 
 from .forward import ForwardMessageTree
+from .group_history import SharedGroupHistory
 from .voice import validate_voice_data
 
 
@@ -129,6 +130,8 @@ class InboundMessage:
     # 已由平台适配器完整解析的合并转发根树；主体按内部消息 ID 放入有界会话缓存，
     # 模型只能通过只读工具逐层浏览，不把整棵树直接拼进聊天正文。
     forward_messages: Tuple[ForwardMessageTree, ...] = ()
+    # 仅本次私聊查询使用，不与入站正文合并。
+    shared_group_history: SharedGroupHistory | None = None
 
     def __post_init__(self) -> None:
         """校验表情包来源与协议子类型逐项对齐。"""

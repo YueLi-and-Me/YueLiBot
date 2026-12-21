@@ -1139,6 +1139,7 @@ class ChatService(
             replied_to_me=inbound.replied_to_me,
             name_mentioned=inbound.name_mentioned,
             video_description_task=video_task,
+            shared_group_history=inbound.shared_group_history,
             carries_content=bool(
                 (inbound.text if inbound.authored_text is None else inbound.authored_text).strip()
                 or inbound.image_sources
@@ -1730,6 +1731,11 @@ class ChatService(
                     now,
                     inbound.bot_name,
                     user_message_id_watermark=materialized_batch[-1].message_id,
+                    # 补发可能只是一句语气词，沿用同批最近一次明确询问的结果。
+                    shared_group_history=next((
+                        item.shared_group_history for item in reversed(materialized_batch)
+                        if item.shared_group_history is not None
+                    ), None),
                     batch_message_ids=tuple(
                         message.message_id for message in materialized_batch
                     ),
