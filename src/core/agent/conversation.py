@@ -73,7 +73,6 @@ from .parser import (
     ParseEvent,
     ResponseParser,
     ResponseProtocolError,
-    SayEvent,
     TextEvent,
 )
 
@@ -1143,7 +1142,10 @@ class ConversationAgent:
             if exc.kind == 'aborted':
                 # 用户主动中断不属于八种行动事件状态，原样上抛由调用方处理。
                 raise
-            status = 'timeout' if exc.kind == 'timeout' else 'provider_error'
+            if planned_head is not None and exc.kind == 'format':
+                status = 'parse_error'
+            else:
+                status = 'timeout' if exc.kind == 'timeout' else 'provider_error'
             detail = str(exc)
             return finish()
         except ResponseProtocolError as exc:
@@ -1340,28 +1342,15 @@ class ConversationAgent:
         :raises ResponseProtocolError: 回复缺少非空 ``<say>`` 或出现标签外正文。
         副作用：一次模型往返；协议完整有效时通过 release 放出暂存事件。
         """
-        parser = ResponseParser(implicit_say=False)
-        staged_events: List[ParseEvent] = []
-        staged_body_parts: List[str] = []
-        staged_emoji_emotions: List[str] = []
+        # 路由按候选校验，校验失败时不能留下上一个候选的事件或副作用。
+        # 非路由调用者也要经过同一解析器，避免它们未调用校验器时隐式放行裸文本。
+        validated: Tuple[str, List[ParseEvent]] | None = None
 
-        def stage(events: list[ParseEvent]) -> None:
-            """暂存解析事件，过滤动作头并把正文与表情包分流累积。
+        def validate(text: str) -> None:
+            nonlocal validated
+            validated = (text, _parse_reply_body(text))
 
-            暂存是整轮协议校验的前置：只有校验通过后的 ``release`` 才把
-            暂存事件对外放出，动作头在回复生成流中没有意义，直接丢弃。
-
-            :param events: 解析器本轮产出的解析事件。
-            """
-            for event in events:
-                if isinstance(event, DecisionEvent):
-                    continue
-                staged_events.append(event)
-                if isinstance(event, TextEvent):
-                    staged_body_parts.append(event.value)
-                elif isinstance(event, EmojiEvent):
-                    staged_emoji_emotions.append(event.label)
-
+        parts: List[str] = []
         assert self._replyer is not None
         async with aclosing(
             self._replyer.stream(
@@ -1369,27 +1358,21 @@ class ConversationAgent:
                 temperature=self._replyer_temperature,
                 max_tokens=self._replyer_max_tokens,
                 signal=signal,
-                response_validator=_require_reply_text,
+                response_validator=validate,
             )
         ) as stream:
             async for chunk in stream:
                 if on_chunk is not None:
                     on_chunk(chunk)
                 text = chunk.get('text')
-                if not text:
-                    continue
-                stage(parser.push(text))
-        # 先完整校验 replyer 协议，再一次性放行事件。这样即使末尾才出现裸文本，
-        # 前面的台词、TTS、记忆和情绪副作用也不会已经对外生效。
-        stage(parser.flush())
-        if (
-            not any(isinstance(event, SayEvent) for event in staged_events)
-            or not ''.join(staged_body_parts).strip()
-        ):
-            raise ResponseProtocolError('回复生成没有产生非空 <say> 正文')
-        await release(staged_events)
-        body_parts.extend(staged_body_parts)
-        emoji_emotions.extend(staged_emoji_emotions)
+                if text:
+                    parts.append(text)
+        # 完整协议通过后才放行，后段错误不能让前段台词、TTS 或情绪副作用提前生效。
+        raw = ''.join(parts)
+        events = validated[1] if validated is not None and validated[0] == raw else _parse_reply_body(raw)
+        await release(events)
+        body_parts.extend(event.value for event in events if isinstance(event, TextEvent))
+        emoji_emotions.extend(event.label for event in events if isinstance(event, EmojiEvent))
 
     def _parse_head(self, event: DecisionEvent, frame: DecisionFrame) -> DecisionHead:
         """把解析器动作头转换为已通过帧校验的 DecisionHead。
@@ -1491,19 +1474,21 @@ def _observation_messages(
     ]
 
 
-def _require_reply_text(text: str) -> None:
-    """校验回复生成的完整正文非空，供路由在返回结果前判定候选是否可用。
+def _parse_reply_body(text: str) -> List[ParseEvent]:
+    """在路由确认候选成功前校验整条回复，与提交事件共用一次严格解析。
 
-    推理模型可能只输出思考、正文为空并正常结束。校验交由路由执行时，该候选按
-    ``format`` 失败处理并切换到下一候选，不计入厂商故障；在路由返回后再判定则只能
-    以协议错误结束本次回复。路由对带校验的请求仍按首个分片计算首字超时，思考阶段
-    较长的正常回复不会因此被判为超时。
-
-    :param text: 路由缓冲的完整正文。
-    :raises ValueError: 正文为空或只含空白字符。
+    只判断非空会把方括号标签和供应商诊断也记作成功，交给会话层后才报错，
+    此时已失去切换候选的机会。模型只有推理而无台词时同样不接受。
+    回复阶段不允许调整已经选好的动作，因此忽略重复的决策头。
     """
-    if not text.strip():
-        raise ValueError('回复生成没有产出正文')
+    parser = ResponseParser(implicit_say=False)
+    events = [
+        event for event in (*parser.push(text), *parser.flush())
+        if not isinstance(event, DecisionEvent)
+    ]
+    if not any(isinstance(event, TextEvent) and event.value.strip() for event in events):
+        raise ResponseProtocolError('回复生成没有产生非空 <say> 正文')
+    return events
 
 
 def _missing_call_messages(reason: str) -> list[dict[str, str]]:

@@ -15,7 +15,9 @@ from src.core.agent.action_protocol import (
 )
 from src.core.agent.conversation import AgentOutcome, ConversationAgent
 from src.core.agent.parser import DecisionEvent, ParseEvent, SayEvent, SayEndEvent, TextEvent
+from src.core.config.schema import ModelCandidate
 from src.core.llm_models.openai import LlmError
+from src.core.llm_models.router import ModelRouter, ProviderHealth
 from src.core.observe.store import event_store
 
 
@@ -687,14 +689,20 @@ async def test_split_reply_takes_body_from_replyer_only() -> None:
     assert planner.calls == 1 and replyer.calls == 1
 
 
-async def test_split_reply_switches_candidate_when_replyer_outputs_reasoning_only() -> None:
-    """回复生成的候选只输出思考、正文为空时，路由切换到下一候选，本次回复照常提交。
+@pytest.mark.parametrize('has_valid', [False, True])
+@pytest.mark.parametrize('invalid', [
+    [{'reasoning': '先想想怎么接'}],
+    [{'text': '[s'}, {'text': 'ay]错误台词[/say]'}],
+    [{'text': '[S'}, {'text': 'AY]错误台词[/SAY]'}],
+    [{'text': '<say>先别发</say><mood favor="+1"/>'}, {'text': '标签外正文'}],
+    [{'text': '<say>  </say>'}],
+])
+async def test_split_reply_validates_protocol_before_selecting_candidate(invalid: List[dict], has_valid: bool) -> None:
+    """回复生成的候选只有推理、没有正文或标签错误时，路由切换到下一候选。
 
     该判定必须在路由返回结果之前完成；路由返回后再判定只能以协议错误结束回复，
     Bot 在这一轮不会说话。
     """
-    from src.core.config.schema import ModelCandidate
-    from src.core.llm_models.router import ModelRouter, ProviderHealth
 
     class _RouterClient:
         def __init__(self, chunks: List[dict[str, str]]) -> None:
@@ -707,9 +715,10 @@ async def test_split_reply_switches_candidate_when_replyer_outputs_reasoning_onl
                 yield chunk
 
     clients = {
-        '只出思考': _RouterClient([{'reasoning': '先想想怎么接'}]),
-        '正常回复': _RouterClient([{'text': '<say>这句来自备用候选</say>'}]),
+        '无效回复': _RouterClient(invalid),
     }
+    if has_valid:
+        clients['正常回复'] = _RouterClient([{'text': '<say>这句来自备用候选</say>'}])
     health = ProviderHealth()
     replyer = ModelRouter('replyer', [
         ModelCandidate(name=name, provider=f'厂商{name}', identifier=name)
@@ -722,18 +731,26 @@ async def test_split_reply_switches_candidate_when_replyer_outputs_reasoning_onl
     ])
     agent = ConversationAgent(planner, temperature=0.8, replyer=replyer)
 
+    collected: List[ParseEvent] = []
     outcome = await agent.run(
         _frame(),
         [{'role': 'user', 'content': '在吗'}],
         _gate_inputs(),
         (),
+        on_events=lambda events: _collect_events(events, collected),
         replyer_messages=_messages_from(lambda head: [{'role': 'user', 'content': '接一句'}]),
     )
 
-    assert outcome.event_status == 'committed'
-    assert outcome.body_text == '这句来自备用候选'
-    assert clients['只出思考'].calls == 1 and clients['正常回复'].calls == 1
-    assert health.available('厂商只出思考') is True
+    assert planner.calls == 1
+    assert all(client.calls == 1 for client in clients.values())
+    assert health.available('厂商无效回复') is True
+    if has_valid:
+        assert outcome.event_status == 'committed'
+        assert outcome.body_text == '这句来自备用候选'
+        assert [type(event) for event in collected] == [SayEvent, TextEvent, SayEndEvent]
+    else:
+        assert outcome.event_status == 'parse_error'
+        assert not outcome.body_text and not collected
 
 
 async def test_split_reply_rejects_plain_text_without_say() -> None:

@@ -219,11 +219,11 @@ def test_r1_cognitive_observation_matches_original_text(final_round: bool, long:
 
 # 固定无外部资料时的完整协议（mind 为「测试想法」），覆盖篇幅和表情包开关。
 @pytest.mark.parametrize(('length', 'emoji', 'digest'), [
-    (None, False, '2709002eec5a2587d6a85d9e69a70f3567fe0bad3ee4aad5708c67a8ab48ad1c'),
-    ('brief', False, '2709002eec5a2587d6a85d9e69a70f3567fe0bad3ee4aad5708c67a8ab48ad1c'),
-    ('brief', True, '7e6d929564b4cda316eb656d8324857133009a1dc67ee291eb36f4b6a4d0a149'),
-    ('long', False, '7898b652ac95ba975603a5c5bc3f770ba4a13d0ef7e312fda29adf4b97e0a246'),
-    ('long', True, 'd3b1988ee9f4a3f6c662ec8af52629a87618993d122c7d29a6ac66936d1a26b2'),
+    (None, False, '4f70373b5d188290378471b1a6a89be3f0a616cc142b9274f4b366e95b547c92'),
+    ('brief', False, '4f70373b5d188290378471b1a6a89be3f0a616cc142b9274f4b366e95b547c92'),
+    ('brief', True, '0117ed88be92f5ddc5b82f03df46334ff28e73cb93f5822eaecd460f28038e3d'),
+    ('long', False, '581cef5207b982a1bf7a4cd4282e7a4308eb846070cb5d1dab13d7380935de1c'),
+    ('long', True, '804a2600f68fc1a3a421153e57c1fac20bdb7a992b5c45b9daaf70a5671426f5'),
 ])
 def test_r2_no_materials_protocol_matches_original_bytes(length, emoji, digest) -> None:
     rendered = render_replyer_protocol('接着回应', length, emoji_enabled=emoji, mind='测试想法')

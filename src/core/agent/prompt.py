@@ -999,7 +999,7 @@ def render_replyer_protocol(
         length_rule=_replyer_length_rule(length),
         emotions=' / '.join(EXPRESSION_IDS),
         gestures=' / '.join(GESTURE_IDS),
-        emoji_rule=_emoji_protocol_rule(emoji_enabled),
+        emoji_rule=_emoji_protocol_rule(emoji_enabled, require_say=True),
     )
     if not itemized:
         return instructions
@@ -1279,19 +1279,21 @@ def _cognition_protocol_rule(
     return '\n'.join(lines) + '\n'
 
 
-def _emoji_protocol_rule(enabled: bool) -> str:
+def _emoji_protocol_rule(enabled: bool, *, require_say: bool = False) -> str:
     """渲染当前平台和频率窗口对应的表情包可见产物规则。
 
     :param enabled: 本轮是否允许发表情包。
+    :param require_say: 独立回复生成必须有正文，不能只发表情包。
     :return: 供协议模板 ``{{emoji_rule}}`` 占位符使用的规则文本。
     """
 
     if not enabled:
         return '本轮不支持发送表情包，不要写 <emoji> 标签。'
+    standalone = '。' if require_say else '；也允许只发送一个 <emoji> 而不写 <say>，但两者不能都没有。'
     return (
         '当情绪需要表情包辅助表达、或需要回应对方发送的表情包时，在 <say> 之后追加'
-        '最多一个 <emoji emotion="目标情绪"/>；也允许只发送一个 <emoji> 而不写 '
-        '<say>，但两者不能都没有。emotion 用简短中文写出当下想表达的具体情绪或语气，'
+        f'最多一个 <emoji emotion="目标情绪"/>{standalone}'
+        'emotion 用简短中文写出当下想表达的具体情绪或语气，'
         '结合当前语境自行措辞，不从固定词表中挑选。'
         '<emoji> 的 emotion 用于检索表情包，与 <say> 的立绘表情标识不同，'
         '不要照搬立绘标识。不要连续多轮发送表情包。'
