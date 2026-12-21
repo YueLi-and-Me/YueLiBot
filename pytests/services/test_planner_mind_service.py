@@ -190,6 +190,20 @@ async def test_reply_writes_mind_after_delivery_with_target_name(db) -> None:
     assert chat.is_recent_partner(context.stream.id, context.person.id) is True
 
 
+async def test_failed_group_dispatch_has_no_cross_stream_reference(db) -> None:
+    """助手正文已写入也不能证明送达。"""
+    class FailedBroker(_Broker):
+        async def dispatch(self, message: OutboundMessage) -> DeliveryReceipt:
+            raise RuntimeError('测试投递失败')
+
+    chat = _tool_chat(db, _Planner([_reply_call('回复这句')]), _Replyer(), FailedBroker())
+    group = _group_member(chat._registry, '97531', '小李')
+    await chat.send(InboundMessage(text='在吗', context=group, name_mentioned=True))
+    await _turn(chat, group.stream.id)
+    assert event_store.search(kinds=['action_decision']).events[0]['eventStatus'] == 'delivery_failed'
+    assert db.execute("SELECT count(*) FROM messages WHERE role='assistant'").fetchone()[0] == 1
+
+
 async def test_model_failure_writes_nothing(db) -> None:
     """模型不走工具通道（纠错一次仍如此）按 parse_error 终局，不写心理活动。"""
     planner = _Planner([{'text': '在的'}])

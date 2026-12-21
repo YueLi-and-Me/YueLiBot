@@ -1637,7 +1637,7 @@ class ChatService(
             """
 
             assistant_raw = ''
-            reply_persisted = False
+            sink: _TurnSink | None = None
             prepared_context: _PreparedTurnContext | None = None
             # 默认使用占位符正文；图片任务完成前的异常处理仍需可读的批次文本。
             trimmed = '\n'.join(message.text for message in batch)
@@ -1873,7 +1873,7 @@ class ChatService(
 
                 # 先保存已产生的助手正文，再判断是否中断，确保历史与已经展示的内容一致。
                 self._persist_reply(context, ''.join(sink.say_markup), sink.emoji_items, turn=turn)
-                reply_persisted = True
+                sink.reply_persisted = True
                 if sink.interrupted:
                     return
 
@@ -1943,10 +1943,10 @@ class ChatService(
                     return
                 if exc.kind == 'aborted':
                     # 用户主动中断不是模型故障，但已生成正文仍须进入历史。
-                    if not reply_persisted:
+                    if sink is not None and not sink.reply_persisted:
                         self._persist_reply(context, ''.join(sink.say_markup), sink.emoji_items, turn=turn)
                     return
-                if not reply_persisted:
+                if sink is not None and not sink.reply_persisted:
                     # 已确认接收的用户消息属于历史；失败时只保存已经产生的助手正文。
                     # 桌面沿用异常时保留半句的行为，但先经解析器收尾并通过护栏。
                     if context.stream.platform == 'desktop' and sink.pending_say:
@@ -1974,7 +1974,7 @@ class ChatService(
                         'hint': hint,
                     })
             except Exception as exc:
-                if not reply_persisted:
+                if sink is not None and not sink.reply_persisted:
                     # 准备或投递失败不能删除已确认接收的用户消息。
                     if context.stream.platform == 'desktop' and sink.pending_say:
                         await self._consume_events(parser.flush(), sink)
@@ -3887,6 +3887,8 @@ class ChatService(
             + _emoji_history_markup(sink.emoji_items)
         )
         response_id = self._record_assistant_reply(context, turn, visible_markup)
+        # 发送异常会回到公用异常处理，须和旧管线共享写入状态，避免同一台词二次落库。
+        sink.reply_persisted = response_id is not None
         render_turn(
             turn,
             sender['senderLabel'],

@@ -166,6 +166,7 @@ class _TurnSink:
     # 完整 say 通过护栏后才进入桌面、语音及气泡切分；历史保留原始台词边界。
     pending_say: List[ParseEvent] = field(default_factory=list)
     say_markup: List[str] = field(default_factory=list)
+    reply_persisted: bool = False
     say_texts: List[str] = field(default_factory=list)
     say_voices: List[bool] = field(default_factory=list)
     interrupted: bool = False
