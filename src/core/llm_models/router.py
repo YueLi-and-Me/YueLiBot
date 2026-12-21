@@ -728,8 +728,22 @@ class ModelRouter:
                         # 一次性子任务本来就会聚合完整正文。这里在路由层先缓冲，才能
                         # 在任何内容交给调用方之前发现坏 JSON，并安全切到下一个候选。
                         buffered_chunks = list(initial_chunks)
-                        async for chunk in iterator:
-                            buffered_chunks.append(chunk)
+                        # Planner 收到推理后仍需等完整工具调用。给决策留出第二个首字窗口，
+                        # 总时长从请求开始算，持续推理或卡住的参数流都不能无限延期。
+                        decision_stream = self.task == 'planner' and tools and tool_call_validator is not None
+                        budget_ms = 2 * self._first_token_timeout_ms
+                        remaining = budget_ms / 1_000 - (time.monotonic() - started)
+                        deadline = asyncio.timeout(remaining if decision_stream else None)
+                        try:
+                            async with deadline:
+                                async for chunk in iterator:
+                                    buffered_chunks.append(chunk)
+                        except TimeoutError as exc:
+                            if not deadline.expired():
+                                raise
+                            raise LlmError(
+                                'timeout', f'已有首个增量，但等待完整决策超过 {budget_ms} 毫秒',
+                            ) from exc
                         text = ''.join(
                             str(chunk['text'])
                             for chunk in buffered_chunks

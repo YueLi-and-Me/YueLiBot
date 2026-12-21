@@ -509,6 +509,27 @@ def _sse(content: str) -> str:
     }, ensure_ascii=False)
 
 
+async def test_empty_role_delta_does_not_hide_planner_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    """角色空帧后应立即看见推理，工具参数仍要等到流末统一交付。"""
+    seen = asyncio.Event()
+
+    async def lines(self: _Response) -> AsyncIterator[str]:
+        yield 'data: {"choices":[{"delta":{"role":"assistant","content":""}}]}'
+        yield 'data: {"choices":[{"delta":{"content":"","reasoning_content":"正在判断"}}]}'
+        await asyncio.wait_for(seen.wait(), timeout=1)
+        yield 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"silent","arguments":"{}"}}]}}]}'
+        yield 'data: [DONE]'
+
+    _install_http(monkeypatch)
+    monkeypatch.setattr(_Response, 'aiter_lines', lines)
+    provider = OpenAiChatProvider('https://api.example.com/v1', _FIXTURE_API_KEY, 'test', max_retries=0)
+    stream = provider.stream([], tools=[{'type': 'function'}])
+    assert await anext(stream) == {'reasoning': '正在判断'}
+    seen.set()
+    remaining = [chunk async for chunk in stream]
+    assert len(remaining) == 1 and remaining[0]['tool_calls'][0]['name'] == 'silent'
+
+
 async def test_http_200_policy_notice_is_blocked_before_any_text_is_yielded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -523,7 +544,7 @@ async def test_http_200_policy_notice_is_blocked_before_any_text_is_yielded(
     ]
     _install_http(
         monkeypatch,
-        [*[_sse(content) for content in notice_chunks], "data: [DONE]"],
+        [_sse(""), *[_sse(content) for content in notice_chunks], "data: [DONE]"],
     )
     provider = OpenAiChatProvider(
         "https://api.example.com/v1",

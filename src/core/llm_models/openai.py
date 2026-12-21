@@ -1007,13 +1007,14 @@ def _parse_sse_line(
     # 工具调用按 index 分片下发：name 通常只在首片出现，arguments 逐片拼接。
     # 这里只做原样透传，拼接交给 _stream_http，解析器保持无状态。
     tool_deltas = delta.get('tool_calls')
-    if text is None and reasoning is None and not tool_deltas:
+    # 角色首帧可能带空 content。空串不能启动诊断正文缓冲，否则后续推理也会
+    # 被扣到工具参数全部收齐，路由把整段生成误算成首字等待。保留同帧有效字段。
+    if not text and not reasoning and not tool_deltas:
         return {'usage': usage} if usage is not None else None
-    # 只输出实际存在的增量字段，避免下游将空字段当作有效正文。
     result: dict[str, Any] = {}
-    if text is not None:
+    if text:
         result['text'] = text
-    if reasoning is not None:
+    if reasoning:
         result['reasoning'] = reasoning
     if tool_deltas:
         result['tool_call_deltas'] = tool_deltas

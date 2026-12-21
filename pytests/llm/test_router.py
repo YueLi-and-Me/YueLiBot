@@ -790,3 +790,28 @@ async def test_missing_calls_do_not_commit_planner_output(invalid: List[str]) ->
     )]
     assert [part['tool_calls'][0]['name'] for part in chunks] == ['reply']
     assert clients['主力'].calls == clients['备用'].calls == 1
+
+
+async def test_planner_deadline_closes_stalled_tool_stream_after_reasoning() -> None:
+    """有推理却迟迟没有完整决策时停止等待，不把半截内容交给调用方。"""
+    closed = asyncio.Event()
+
+    class Stalled(_FakeClient):
+        async def stream(self, *args: Any, **kwargs: Any) -> AsyncIterator[dict]:
+            try:
+                yield {'reasoning': '开始判断'}
+                await asyncio.Event().wait()
+            finally:
+                closed.set()
+
+    calls = [{'name': 'reply', 'arguments': _REPLY_ARGS}]
+    clients = {'卡住': Stalled(), '正常': _ToolCallClient(calls)}
+    router = ModelRouter('planner', [_candidate(k, k) for k in clients], first_token_timeout_ms=50)
+    router.client = lambda candidate: clients[candidate.name]  # type: ignore[method-assign]
+    async with asyncio.timeout(2):
+        chunks = [chunk async for chunk in router.stream(
+            [], tools=[{'type': 'function'}],
+            tool_call_validator=_structural_validator({'reply': _REPLY_REQUIRED}),
+        )]
+    assert closed.is_set()
+    assert chunks == [{'tool_calls': calls}]
