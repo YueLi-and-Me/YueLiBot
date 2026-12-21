@@ -55,6 +55,19 @@ CREATE TABLE IF NOT EXISTS llm_usage_hourly (
 );
 """
 
+# 只记录已送达的定向回复与目标消息的关系。任一消息删除后都不能继续跨会话读取。
+GROUP_REPLIES_TABLE = """
+CREATE TABLE IF NOT EXISTS group_replies (
+  reply_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  target_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  delivered_at INTEGER NOT NULL,
+  CHECK (target_id < reply_id)
+)
+"""
+GROUP_REPLIES_INDEX = """
+CREATE INDEX IF NOT EXISTS idx_group_replies_delivery ON group_replies(delivered_at)
+"""
+
 # 转述事件按来源消息与人物保存摘录，不参与人物事实强化。删除来源或授权即移除关联。
 RELAY_EVENTS_TABLE = """
 CREATE TABLE IF NOT EXISTS relay_events (
@@ -197,6 +210,8 @@ CREATE INDEX IF NOT EXISTS idx_messages_stream_created ON messages(stream_id, cr
 CREATE INDEX IF NOT EXISTS idx_messages_stream_external
   ON messages(stream_id, external_message_id);
 
+{GROUP_REPLIES_TABLE};
+{GROUP_REPLIES_INDEX};
 {RELAY_EVENTS_TABLE};
 {RELAY_EVENTS_INDEX};
 {RELAY_PENDING_TABLE};

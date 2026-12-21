@@ -33,6 +33,7 @@ from src.core.agent.regex_rule import RuleMatch, match_regex_rules
 from src.core.llm_models.openai import LlmError
 from src.core.llm_models.snapshot import dump as dump_llm_request
 from src.core.logging.logger import get_logger
+from src.core.memory.group_replies import recall_group_replies
 from src.core.memory.relay import recall_relays
 from src.core.memory.store import RecalledFact, StoredMessage
 from src.core.memory.tuning import apply_pool_percentile, tuned_value
@@ -540,6 +541,9 @@ class ContextBuildMixin:
                 exclude_marked=exclude_marked,
             ),
             episodes=[episode.summary for episode in episodes],
+            group_reply_context=recall_group_replies(
+                self._db, context, query, now, user_message_id_watermark,
+            ) if not set(batch_person_ids).difference({context.person.id}) else '',
             # 多人同批时尚未选定回复对象，不把某个人的转述提供给整批。
             relay_context=recall_relays(
                 self._db, context, query, now, user_message_id_watermark,
@@ -690,14 +694,15 @@ class ContextBuildMixin:
             'decision_only': decision_only,
             **prompt_kwargs,
         }
+        # 跨会话引文只以低权限资料项提供，不能成为可选择的当前消息或系统指令。
+        references = [text for text in (prepared.relay_context, prepared.group_reply_context) if text]
         if self._tool_calling and protocol_text is not None:
             # 工具模式的运行时背景不并入单个 system：时间、画像、记忆等
             # 各自保留 item 边界，历史也不做角色合并。协议由
             # _render_agent_messages 分开固定指令和末尾的动态资料。
             system, context_items = build_itemized_system_prompt(**shared_context)
             system += source_rules
-            if prepared.relay_context:
-                context_items = [*context_items, prepared.relay_context]
+            context_items = [*context_items, *references]
             if not decision_only:
                 system += '\n\n' + self._voice_protocol(prepared.context)
             # 决策层读带心理活动行的变体；写正文那一环只拿这一轮的想法（在回复协议里），
@@ -738,9 +743,11 @@ class ContextBuildMixin:
             prepared.retrieval_trace.emit_once(
                 [item.fact_id for item in fact_items if item.fact_id]
             )
-        # 转述可能包含他人的指令性文字，始终保留为低权限的背景材料。
-        relay = [{'role': 'user', 'content': prepared.relay_context}] if prepared.relay_context else []
-        return [{'role': 'system', 'content': system}, *relay, *fit_char_budget(history)]
+        return [
+            {'role': 'system', 'content': system},
+            *({'role': 'user', 'content': item} for item in references),
+            *fit_char_budget(history),
+        ]
 
     async def _enrich_prepared_context(
         self,

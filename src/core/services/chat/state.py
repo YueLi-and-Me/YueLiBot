@@ -281,6 +281,7 @@ class _PreparedTurnContext:
     # 仅回复生成阶段绑定已校验的目标消息，不随主要发言者猜测。
     reply_target_id: int | None = None
     relay_context: str = ''
+    group_reply_context: str = ''
 
 
 @dataclass(frozen=True)

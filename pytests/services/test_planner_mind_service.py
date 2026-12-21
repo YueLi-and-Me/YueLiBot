@@ -190,6 +190,26 @@ async def test_reply_writes_mind_after_delivery_with_target_name(db) -> None:
     assert chat.is_recent_partner(context.stream.id, context.person.id) is True
 
 
+async def test_direct_turn_receives_only_own_delivered_group_reply(db) -> None:
+    """走完整的投递与下一轮私聊，决策和回复两次调用都能读到同一份低权限引文。"""
+    planner = _Planner([_reply_call('只应留在群里的想法')])
+    replyer = _Replyer('<say>那块蛋糕给你留着</say>')
+    chat = _tool_chat(db, planner, replyer)
+    group = _group_member(chat._registry, '97531', '小李')
+    direct = chat._registry.resolve_inbound('qq', 'direct', '97531', '97531', '新名字', '', 1)
+    await chat.send(InboundMessage(text='仅限群内的原问题', context=group, name_mentioned=True))
+    await _turn(chat, group.stream.id)
+    replyer.text = '<say>当然还记得</say>'
+    await chat.send(InboundMessage(text='群里刚才跟我说什么了', context=direct))
+    await _turn(chat, direct.stream.id)
+    for calls in (planner.messages, replyer.messages):
+        assert len(calls) == 2
+        assert '仅限群内的原问题' not in str(calls[-1])
+        [quote] = [item for item in calls[-1] if '那块蛋糕给你留着' in str(item)]
+        assert quote['role'] == 'user'
+        assert '<say>' not in quote['content']
+
+
 async def test_failed_group_dispatch_has_no_cross_stream_reference(db) -> None:
     """助手正文已写入也不能证明送达。"""
     class FailedBroker(_Broker):
@@ -202,6 +222,7 @@ async def test_failed_group_dispatch_has_no_cross_stream_reference(db) -> None:
     await _turn(chat, group.stream.id)
     assert event_store.search(kinds=['action_decision']).events[0]['eventStatus'] == 'delivery_failed'
     assert db.execute("SELECT count(*) FROM messages WHERE role='assistant'").fetchone()[0] == 1
+    assert db.execute('SELECT count(*) FROM group_replies').fetchone()[0] == 0
 
 
 async def test_model_failure_writes_nothing(db) -> None:

@@ -31,7 +31,7 @@ from src.core.logging.logger import get_logger
 
 logger = get_logger(__name__)
 
-CURRENT_VERSION = 39  # 当前 schema 版本：区分转述身份确认与群内分享授权
+CURRENT_VERSION = 40  # 当前 schema 版本：已送达的群聊定向回复关联
 
 
 def load_migration_registry() -> Dict[int, MigrationFn]:
@@ -81,6 +81,7 @@ def load_migration_registry() -> Dict[int, MigrationFn]:
         v36_to_v37,
         v37_to_v38,
         v38_to_v39,
+        v39_to_v40,
     )
 
     return get_registry()

@@ -120,6 +120,7 @@ from src.core.mcp.manager import McpManager
 from src.core.llm_models.openai import LlmError
 from src.core.llm_models.protocol import LlmProvider
 from src.core.llm_models.snapshot import bind_render_params, dump as dump_llm_request
+from src.core.memory.group_replies import record_group_reply
 from src.core.memory.relay import remember_response
 from src.core.memory.tuning import tuned_value
 from src.core.memory.store import (
@@ -3934,6 +3935,11 @@ class ChatService(
                 trace.emit('action_decision', **delivery_event.to_dict())
                 raise
         if response_id is not None:
+            # 助手消息在派发前已落库。只有成功走完投递且有可见台词才建立跨会话关联。
+            if outcome.decision.action == 'reply' and sink.segments:
+                record_group_reply(
+                    self._db, context, outcome.decision.target_message_ids, response_id, current_time(),
+                )
             remember_response(self._db, context, outcome.decision.target_message_ids, response_id)
         self._mark_stage(
             context, REPLIED, f'{len(raw_text)} 字', turn_id=turn,
