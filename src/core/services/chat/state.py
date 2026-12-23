@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import FrozenSet, List, Sequence, Tuple
+from typing import Dict, FrozenSet, List, Sequence, Tuple
 
 import asyncio
 
@@ -22,6 +22,7 @@ from src.core.memory.store import RecalledFact
 from src.core.observe import events as trace
 from src.core.platform_io.group_history import SharedGroupHistory
 from src.core.platform_io.types import ConversationContext, VideoSource
+from src.core.services.media.turn_images import ImageLink
 
 
 class _BatchFailureTracker:
@@ -98,7 +99,7 @@ class _BufferedMessage:
     previous_message_at: int | None
     # 消息进入缓冲区的毫秒时间戳；用于识别「上一轮生成期间插队到达」的批次。
     accepted_at: int
-    # 后台图片描述任务；结果为补齐描述后的完整正文，回合构建前必须等待。
+    # 后台图片描述任务；文字路径等待完整正文，两阶段均看图时可独立归档。
     image_description_task: asyncio.Task[str] | None = None
     # 入口门控判定过的戳一戳事实，批次门控据此读同一份事实，不重算信号窗口。
     poked_me: bool = False
@@ -115,6 +116,11 @@ class _BufferedMessage:
     carries_content: bool = False
     # 仅本次私聊查询使用，不与入站正文合并。
     shared_group_history: SharedGroupHistory | None = None
+    image_links: Tuple[ImageLink, ...] = ()
+    quoted_ids: Tuple[str, ...] = ()
+    has_video: bool = False
+    has_forward: bool = False
+    image_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -322,12 +328,44 @@ class _RecentPartners:
 
 
 @dataclass(frozen=True)
+class _ReplyFeedback:
+    """本次已确认的发言与当时的意图。只有决策模型能看原先的意图。"""
+
+    targets: Tuple[int, ...]
+    mind: str
+    visible: str
+    materials: Tuple[Tuple[str, str, str], ...]
+
+    def append_to(self, messages: List[Dict], *, planner: bool) -> None:
+        """固定要求进系统段，台词和打算作为低权限历史，防止引用内容变成指令。"""
+        target = f'回复消息 [{self.targets[0]}]' if self.targets else '对全场发言'
+        receipt = f'\n\n【本轮发送回执】我刚才{target}，以下是已发出的气泡，属于我的历史发言：\n{self.visible}'
+        if planner:
+            receipt += f'\n当时的打算：{self.mind}'
+            rule = (
+                '本轮发言已完成，末尾回执是我的发言记录，没有新的用户消息。'
+                '对照实际发言和对方的问题，通常选 silent，包括已经答清、已向对方提问、闲聊接住了或该等对方说话。'
+                '只有明确说错、遗漏问题或本批另有人提出独立问题，才可用 reply 补一次。'
+                '在 reference 中只写缺失或要纠正的那一点，指出哪些已经说过。不要润色重发、催促或另起话题。'
+            )
+        else:
+            rule = (
+                '这是紧接上一条的补话，末尾回执是我已经发出的气泡。直接接着说，'
+                '只说漏掉的那一点或纠正具体错误，不重复已经说对的部分，不要把答案再总结一遍。'
+                '不要提及内部回执。'
+            )
+        messages[0] = {**messages[0], 'content': messages[0]['content'] + '\n\n' + rule}
+        messages.append({'role': 'user', 'content': receipt})
+
+
+@dataclass(frozen=True)
 class _RoundResult:
     """回合内一轮的收束原因。"""
 
     # acted：产出了可见产物；declined：Bot 表示这轮做完了；
     # paused：批次退回缓冲等下文；failed：模型或协议失败。
     reason: str
+    feedback: _ReplyFeedback | None = None
 
 
 @dataclass(frozen=True)

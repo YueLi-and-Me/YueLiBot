@@ -90,6 +90,8 @@ class QqWebSocketDriver(PlatformDriver):
             payload['imageRefs'] = list(message.image_refs)
         if message.voice_data:
             payload['voiceData'] = list(message.voice_data)
+        if message.receipt_id:
+            payload['receiptId'] = message.receipt_id
         if message.turn_id:
             # 只在有回合上下文时下发：缺省不发新字段，保持既有精确载荷断言不变。
             payload['turnId'] = message.turn_id

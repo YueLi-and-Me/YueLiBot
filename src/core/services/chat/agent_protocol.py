@@ -7,7 +7,7 @@
 由 ``ChatService`` 继承，依赖它的配置与提示词属性。
 """
 
-from typing import Dict, List, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 from src.core.agent.action_protocol import DecisionFrame, GateInputFacts
 from src.core.agent.history import strip_say_tags
@@ -43,6 +43,33 @@ def _addressee_note(message: _BufferedMessage) -> str:
     if not facts:
         return '（没有引用你、没有 @ 你、也没有叫你）'
     return f'（{"、".join(facts)}）'
+
+
+def _source_note(message: _BufferedMessage, batch: Sequence[_BufferedMessage]) -> str:
+    """从平台段还原引用关系。只显示本批内部编号，不把转述者当成原作者。"""
+    notes: List[str] = []
+    if message.quoted_ids:
+        ids = [
+            f'[{item.message_id}]' for item in batch
+            if item.message_id < message.message_id and item.external_message_id in message.quoted_ids
+        ]
+        notes.append('引用了' + ('、'.join(ids) if ids else '另一条消息') + '，引文不代表发送者本人')
+    if message.has_forward:
+        notes.append('含合并转发，按记录内的署名区分说话人')
+    if message.has_video:
+        notes.append('含视频，区分画面、片中对白与发言者本人的话')
+    return '（' + '；'.join(notes) + '）' if notes else ''
+
+
+def reply_source_notes(batch: Sequence[_BufferedMessage], targets: Sequence[int]) -> str:
+    """只向表达层交接已选中的消息关系，避免转发、引用和插话改变发言对象。"""
+    lines = []
+    for item in batch:
+        if item.message_id in targets:
+            note = _source_note(item, batch)
+            if note:
+                lines.append(f'回应 [{item.message_id}] 的发送者{note}')
+    return '\n'.join(lines)
 
 
 class AgentProtocolMixin:
@@ -116,6 +143,9 @@ class AgentProtocolMixin:
             parts: List[str] = []
             if context.stream.kind == 'group':
                 parts.append(_addressee_note(message))
+            source = _source_note(message, batch)
+            if source:
+                parts.append(source)
             if message.message_id in responded:
                 parts.append(RESPONDED_NOTE)
             if parts:
@@ -128,6 +158,8 @@ class AgentProtocolMixin:
         batch: list[_BufferedMessage],
         context: ConversationContext,
         priority_ids: Tuple[int, ...] = (),
+        *,
+        budget: int | None = None,
     ) -> str | ItemProtocol:
         """渲染本回合的动作头协议文本。
 
@@ -143,6 +175,7 @@ class AgentProtocolMixin:
             自主回合没有待接消息，传空列表。
         :param context: 当前会话上下文；自主回合没有批次可反查，必须显式给出。
         :param priority_ids: 本轮优先回应的消息编号，不影响身份、引用和可用动作。
+        :param budget: 发言后沿用原回合的剩余查证次数。
         :return: 已注入运行时动作集与目标锚点清单的协议文本。
         """
         # 按场面取批时一批可能有几个人，按出现顺序列出；按人物去重而不是按显示名，
@@ -169,7 +202,7 @@ class AgentProtocolMixin:
                 self._selectable_message_previews(batch),
                 quote_supported=frame.capabilities.quote,
                 target_persons=target_persons,
-                cognitive_rounds=self._cognitive_rounds,
+                cognitive_rounds=self._cognitive_rounds if budget is None else budget,
                 available_actions=frame.available_actions,
                 engage_style=self._cfg.personality.engage_style,
                 selectable_notes=notes,
@@ -181,7 +214,7 @@ class AgentProtocolMixin:
             quote_supported=frame.capabilities.quote,
             emoji_enabled=frame.capabilities.emoji,
             target_persons=target_persons,
-            cognitive_rounds=self._cognitive_rounds,
+            cognitive_rounds=self._cognitive_rounds if budget is None else budget,
             available_reactions=frame.capabilities.available_reactions,
             stream_kind=context.stream.kind,
             engage_style=self._cfg.personality.engage_style,

@@ -127,11 +127,14 @@ class InboundMessage:
     # None 表示适配器未单独提交，按 text 全部由用户所写处理。主体据此判断一条补发
     # 是否带来了新内容，只补表情包或戳一戳时为空串。
     authored_text: str | None = None
+    bot_account: str = ''
     # 已由平台适配器完整解析的合并转发根树；主体按内部消息 ID 放入有界会话缓存，
     # 模型只能通过只读工具逐层浏览，不把整棵树直接拼进聊天正文。
     forward_messages: Tuple[ForwardMessageTree, ...] = ()
     # 仅本次私聊查询使用，不与入站正文合并。
     shared_group_history: SharedGroupHistory | None = None
+    # 只接受适配器从协议段提取的引用，不解析用户手写的编号。
+    quoted_ids: Tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """校验表情包来源与协议子类型逐项对齐。"""
@@ -170,6 +173,8 @@ class OutboundMessage:
     turn_id: int = 0
     # 与 segments 对齐；空串发文字，非空项发对应语音，不重复发送台词。
     voice_data: Tuple[str, ...] = ()
+    # 同一回合可以有两次独立投递。仅要求协议端确认时指定本次投递标识。
+    receipt_id: str = ''
 
     def __post_init__(self) -> None:
         """校验表情包引用与协议子类型对齐，以及停顿覆盖全部发送批次。"""

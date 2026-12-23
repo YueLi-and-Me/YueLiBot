@@ -51,6 +51,7 @@ class BackendOutbound:
     turn_id: int = 0
     # 每项对应一条台词；非空时替换为语音段，空串保留文字。
     voice_data: Tuple[str, ...] = ()
+    receipt_id: str = ''
 
 
 @dataclass(frozen=True)
@@ -211,10 +212,14 @@ class BackendClient:
                 forward_tree_to_payload(tree) for tree in event.forward_messages
             ]
         # 与 forwardMessages 同口径：为假不发送，保持既有精确载荷用例不变。
+        if event.quoted_ids:
+            body['quotedIds'] = list(event.quoted_ids)
         if event.replied_to_me:
             body['repliedToMe'] = True
         # 空串照常发送：合成事件的正文没有一个字是用户写的，这本身就是要告诉
         # 主体的事实；只有未提交（None）才由主体按整段 text 处理。
+        if event.bot_account:
+            body['botAccount'] = event.bot_account
         if event.authored_text is not None:
             body['authoredText'] = event.authored_text
         if event.video_sources:
@@ -292,6 +297,16 @@ class BackendClient:
                 'capabilities': list(capabilities),
             },
         )
+        response.raise_for_status()
+
+    async def report_send_result(self, outbound: BackendOutbound, sent: int, error: str) -> None:
+        """按独立投递标识回传已获协议端成功响应的连续气泡数。"""
+        if self._http is None:
+            raise BackendDisconnected('主体 HTTP 尚未连接')
+        response = await self._http.post('/platform/delivery/result', json={
+            'streamId': outbound.stream_id, 'turnId': outbound.turn_id,
+            'receiptId': outbound.receipt_id, 'sent': sent, 'error': error,
+        })
         response.raise_for_status()
 
     async def report_delivery_failure(
@@ -582,7 +597,11 @@ def _parse_outbound(payload: Mapping[str, Any]) -> BackendOutbound:
     raw_quote = body.get('quoteExternalMessageId', '')
     if not isinstance(raw_quote, str):
         raise ValueError('主体 qq.send 的 quoteExternalMessageId 必须是字符串')
+    receipt_id = body.get('receiptId', '')
+    if not isinstance(receipt_id, str) or (receipt_id and len(receipt_id) != 32):
+        raise ValueError('主体 qq.send 的回执标识无效')
     return BackendOutbound(
+        receipt_id=receipt_id,
         stream_id=stream_id,
         stream_kind=stream_kind,
         stream_external_id=stream_external_id.strip(),

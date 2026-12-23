@@ -4,11 +4,8 @@
 组合为本文件末尾的 Config 运行时视图，业务服务不需要知道磁盘布局。
 
 启动时一次性校验，字段缺失/类型错在进入任何业务逻辑之前就报错。
-每个字段在 TOML 中的写入模板由两个写入器各自维护——Electron 主进程的
-``electron/main/config.ts`` 与管理面板的 ``settings_webui``（由 ``settings_schema.json``
-驱动）；两者与本模块的字段集合是否仍然一致，由 ``scripts/check/config_parity.py``
-守着。本模块只负责类型、范围、
-字段关系和废弃字段校验。
+管理面板写入模板由 settings_schema.json 驱动。桌宠项目单独验证其写入器与当前配置模型的兼容性。
+本模块只负责类型、范围、字段关系和废弃字段校验。
 """
 
 from __future__ import annotations
@@ -49,7 +46,7 @@ class InnerConfig(BaseModel):
     # 旧配置有两条升级路径：无头启动由 upgrade_config_directory 就地对账字段，
     # 并在成功后把 [inner].version 补到当前值；Electron 侧仍在读取目录时按当前
     # 模板整份重写。两者以 CONFIG_VERSION 为共同契约，所以删除或重命名配置字段
-    # 时必须同步修改这里与 electron/main/config.ts 并 bump 版本：Python 对账虽然
+    # 时必须提升版本，桌宠恢复维护前要检查其写入器：Python 对账虽然
     # 能按当前模型删掉不认识的字段，版本号才是 Electron 重写路径与「这份文件已
     # 按新结构解释过」的共同判据，不 bump 会让整份重写路径不触发。
     version: Literal['1.7.0'] = CONFIG_VERSION
@@ -184,6 +181,8 @@ class ConversationAgentConfig(BaseModel):
     # 代价是候选模型必须支持 function calling。依赖 split_replyer：工具调用只
     # 产出决策，正文必须由回复生成那一级写。默认开启。
     tool_calling: bool = True
+    # 需要开启决策与表达分开调用。QQ 确认发送后，决策模型再读一次实际发言，确有遗漏或错误时最多补充一次。新消息优先。
+    review_after_reply: bool = False
     # 对方发完最后一条消息后安静多久才开始回复，单位为秒，取值 0～10。
     #
     # QQ 里图片、视频常与「@她 看这个」分两条发，间隔一秒左右；等发送者停一下再开始，
@@ -530,12 +529,9 @@ class EmojiConfig(BaseModel):
 class DesktopPetConfig(BaseModel):
     """桌宠外壳的总开关：桌面窗口、前台感知与桌面主动搭话的入口。
 
-    **实验性功能，默认关闭，开启后可能遇到未知问题。** 它串联 Electron 外壳、
-    前台感知与桌面主动搭话三层，是当前最容易出问题的一块。
-
-    关闭时 Electron 不创建桌宠窗口、不采集前台窗口与键鼠活动，只保留托盘
-    与 Python 后端（QQ 适配器与 WebUI 不受影响）；Python 侧的桌面主动搭话
-    因唯一出口消失而一并停用。开关在启动时读取，改动需重启应用生效。
+    独立桌宠暂停维护，默认关闭。后端仅在启用时从 YUELI_PET_ROOT 拉起外壳。
+    关闭后不拉起窗口和托盘，停用前台采集及桌面主动搭话，QQ 与 WebUI 不受影响。
+    开关在启动时读取，改动需重启应用生效。
     """
 
     # 是否启用桌宠外壳。默认关闭：它是实验性功能，而且纯后端部署不该为不存在的
@@ -666,6 +662,9 @@ class VisionConfig(BaseModel):
     enabled: bool = False
     # 聊天图片是否调用视觉模型描述；与桌面屏幕视觉独立开关。
     chat_image_enabled: bool = False
+    # 两阶段分别授权图片输入。升级后保留原来的文字描述路径，避免无意向其他厂商发送图片。
+    planner_images: bool = False
+    replyer_images: bool = False
     # QQ 私聊与群聊视频是否交给全模态模型理解（画面和声音）；关闭后视频只
     # 显示为 [视频]，不影响聊天。需要在模型配置页把全模态模型分配给 video 任务。
     chat_video_enabled: bool = False

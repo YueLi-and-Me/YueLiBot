@@ -403,6 +403,12 @@
               "help": "需要开启 split_replyer，且决策模型支持工具调用。开启后按条目传入上下文，关闭后使用 XML 动作协议。"
             },
             {
+              "key": "review_after_reply",
+              "type": "boolean",
+              "label": "发言后再决定下一步",
+              "help": "需要开启决策与表达分开调用。QQ 确认发送后，决策模型再读一次实际发言，确有遗漏或错误时最多补充一次。新消息优先。"
+            },
+            {
               "key": "trigger_mode",
               "type": "enum",
               "label": "普通群消息触发口径",
@@ -647,13 +653,13 @@
           "kind": "object",
           "key": "desktop_pet",
           "label": "实验性功能 · 桌宠",
-          "description": "实验性功能，控制桌宠窗口、前台感知和桌面主动搭话。",
+          "description": "桌宠已独立并暂停维护。仅使用 QQ 和管理面板时请保持关闭。",
           "fields": [
             {
               "key": "enabled",
               "type": "boolean",
               "label": "启用桌宠（实验性）",
-              "help": "开启后创建桌宠窗口并采集前台窗口与键鼠活动。关闭后保留托盘和后端，QQ 与 WebUI 仍可用。修改后需重启应用。"
+              "help": "自动启动需设置 YUELI_PET_ROOT 指向独立桌宠项目。开启后可采集前台窗口与键鼠活动。修改后需重启应用。"
             }
           ]
         }
@@ -742,6 +748,18 @@
               "type": "boolean",
               "label": "启用聊天图片描述",
               "help": "是否允许 QQ 聊天图片调用视觉模型描述；与桌面屏幕视觉独立开关。"
+            },
+            {
+              "key": "planner_images",
+              "type": "boolean",
+              "label": "行动决策直接看图",
+              "help": "开启聊天图片描述和分离回复后，将本批图片和表情包发送给 Planner 的视觉候选，最多 4 张。图片也会交给视觉模型归档。"
+            },
+            {
+              "key": "replyer_images",
+              "type": "boolean",
+              "label": "回复生成直接看图",
+              "help": "开启聊天图片描述和分离回复后，将目标消息及关联图片发给 Replyer 的视觉候选，最多 3 张。沉默时不调用。"
             },
             {
               "key": "chat_video_enabled",

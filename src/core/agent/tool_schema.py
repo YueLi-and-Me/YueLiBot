@@ -147,7 +147,8 @@ def _tool_for(action: str, frame: DecisionFrame) -> Dict[str, Any]:
             'type': 'string',
             'description': (
                 '交代发言缘由和必要背景。回复时写清接的是谁的哪句话，'
-                '分清转述者和当事人。不猜动机，不代写台词。'
+                '分清转述者和当事人。只保留理解当前消息必需的事实，话题转开后不沿用旧梗或临时称呼。'
+                '不猜动机，不指定语气，不代写台词。'
             ),
         }
         required.extend(['length', 'reference'])

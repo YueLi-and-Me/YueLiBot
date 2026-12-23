@@ -362,6 +362,13 @@ def _load_split_config(directory: Path) -> Config:
 
     features_tts = features_document.tts
     features_vision = features_document.vision
+    if features_vision.chat_image_enabled and bot_document.conversation_agent.split_replyer:
+        for enabled, route in (
+            (features_vision.planner_images, routing.planner),
+            (features_vision.replyer_images, routing.replyer),
+        ):
+            if enabled and not any(model.visual for model in route.candidates):
+                raise ValueError(f'{route.task} 开启直接看图后，至少需要一个 visual = true 的候选模型')
     features_perception = features_document.perception
     features_vector = features_document.vector
     feature_routes = {

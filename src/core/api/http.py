@@ -113,6 +113,7 @@ class PlatformInboundBody(BaseModel):
     # 正文中用户亲手输入的部分。适配器会把引用摘要、提及显示名、卡片与转发预览
     # 渲染进 text，这些转述里的 Bot 名字不是用户喊出的称呼，名字匹配只读本字段；
     # 未提交表示 text 里没有合成内容，名字匹配读 text。
+    bot_account: str = Field(default='', alias='botAccount')
     authored_text: str | None = Field(default=None, alias='authoredText')
     mentioned_me: bool = Field(alias='mentionedMe')
     # 平台消息编号。允许为空：戳一戳这类 notice 通道在协议上就没有消息编号，
@@ -129,6 +130,7 @@ class PlatformInboundBody(BaseModel):
     # 由适配器查询后给出；与 @、叫名字同口径，抬入 DELIBERATE 且不受回复
     # 频率硬上限约束。
     replied_to_me: bool = Field(default=False, alias='repliedToMe')
+    quoted_ids: List[str] = Field(default_factory=list, alias='quotedIds')
     image_sources: List[str] = Field(default_factory=list, alias='imageSources')
     emoji_sources: List[str] = Field(default_factory=list, alias='emojiSources')
     emoji_sub_types: List[int] = Field(default_factory=list, alias='emojiSubTypes')
@@ -802,6 +804,7 @@ async def platform_inbound(body: PlatformInboundBody) -> JSONResponse:
                 video_sources=_video_source_tuple(body),
                 forward_messages=forward_messages,
                 replied_to_me=body.replied_to_me,
+                quoted_ids=tuple(body.quoted_ids),
                 name_mentioned=name_mentioned,
             ),
             reason,
@@ -871,8 +874,10 @@ async def platform_inbound(body: PlatformInboundBody) -> JSONResponse:
         poked_me=body.poked_me,
         pokes_in_window=pokes_in_window,
         replied_to_me=body.replied_to_me,
+        quoted_ids=tuple(body.quoted_ids),
         name_mentioned=name_mentioned,
         authored_text=body.authored_text,
+        bot_account=body.bot_account,
         shared_group_history=body.shared_group_history,
     ))
     return JSONResponse({
@@ -961,6 +966,28 @@ class PlatformGroupDisplayNameBody(BaseModel):
         if not normalized:
             raise ValueError('群标识与群名称不能为空')
         return normalized
+
+
+class PlatformSendResultBody(BaseModel):
+    """只接收协议执行结果，正文由主体按本地原始分段还原。"""
+
+    model_config = ConfigDict(extra='forbid')
+
+    stream_id: int = Field(alias='streamId', gt=0)
+    turn_id: int = Field(alias='turnId', gt=0)
+    receipt_id: str = Field(alias='receiptId', pattern=r'^[0-9a-f]{32}$')
+    sent: int = Field(ge=0, strict=True)
+    error: str = ''
+
+
+@router.post('/platform/delivery/result', dependencies=[Depends(_auth)])
+async def platform_send_result(body: PlatformSendResultBody) -> JSONResponse:
+    """拒绝迟到、重复或会话不匹配的回执，永不据此重新发送。"""
+    if app_state.chat is None or not app_state.chat.confirm_send(
+        body.stream_id, body.turn_id, body.receipt_id, body.sent, body.error,
+    ):
+        raise HTTPException(status_code=409, detail='找不到对应的待确认投递或回执无效')
+    return JSONResponse({'accepted': True})
 
 
 class PlatformDeliveryFailureBody(BaseModel):
@@ -1097,6 +1124,8 @@ async def platform_delivery_failed(body: PlatformDeliveryFailureBody) -> JSONRes
         target=body.target,
         detail=body.error,
     )
+    if body.action == 'send' and body.turn_id > 0 and app_state.chat is not None:
+        app_state.chat.note_delivery_failure(body.stream_id, body.turn_id)
     render_action_decision(
         turn=body.turn_id,
         agent_scope='live',

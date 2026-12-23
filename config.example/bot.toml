@@ -66,6 +66,7 @@ mode = "enabled" # off 沿用原有回复流程，shadow 只记录新决策，se
 selected_streams = [] # mode=selected_streams 时生效的 stream ID 清单，每行一个。
 split_replyer = true # 开启后先决定动作，发言时再调用模型写正文。若首字等待过长，可为行动决策单独配置更快的模型。沉默、等待、贴表情和戳一戳无需生成正文。
 tool_calling = true # 需要开启 split_replyer，且决策模型支持工具调用。开启后按条目传入上下文，关闭后使用 XML 动作协议。
+review_after_reply = false # 需要开启决策与表达分开调用。QQ 确认发送后，决策模型再读一次实际发言，确有遗漏或错误时最多补充一次。新消息优先。
 trigger_mode = "reply_necessity" # signal 沿用原口径；frequency 按发言频率给候选；reply_necessity 按回复必要性评分。
 frequency_talk_value = 0.6 # frequency 模式的消息条数尺度，必须大于 0 且不超过 1。
 reply_necessity_threshold = 80 # reply_necessity 模式的评分阈值，0~100。
@@ -106,6 +107,6 @@ enabled = true # 是否定期清理目录里库里没有记录的孤儿文件；
 check_interval_hours = 6.0 # 两次孤儿清理检查之间的最小间隔，单位小时；必须大于 0。
 orphan_retention_days = 30 # 孤儿文件至少保留多少天；0 表示下次检查时立即清理。
 
-[desktop_pet] # 实验性功能 · 桌宠：实验性功能，控制桌宠窗口、前台感知和桌面主动搭话。
-enabled = false # 开启后创建桌宠窗口并采集前台窗口与键鼠活动。关闭后保留托盘和后端，QQ 与 WebUI 仍可用。修改后需重启应用。
+[desktop_pet] # 实验性功能 · 桌宠：桌宠已独立并暂停维护。仅使用 QQ 和管理面板时请保持关闭。
+enabled = false # 自动启动需设置 YUELI_PET_ROOT 指向独立桌宠项目。开启后可采集前台窗口与键鼠活动。修改后需重启应用。
 

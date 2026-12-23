@@ -186,8 +186,43 @@ async def test_reply_writes_mind_after_delivery_with_target_name(db) -> None:
     assert entry['action'] == 'reply'
     assert entry['mind'] == '他在问我为什么用 py，回他'
     assert entry['targetMessageId'] == target_id
+    assert entry['responseId'] == db.execute("SELECT id FROM messages WHERE role='assistant'").fetchone()[0]
     assert entry['targetName'] == '[QQ=97531 身份=群成员] 小李'
     assert chat.is_recent_partner(context.stream.id, context.person.id) is True
+
+
+async def test_next_planner_sees_delivered_reply_with_its_original_target(db) -> None:
+    planner = _Planner([_reply_call('接住这句')])
+    replyer = _Replyer()
+    chat = _tool_chat(db, planner, replyer, _Broker())
+    context = _group_member(chat._registry, '97531', '小李')
+    await chat.send(InboundMessage(text='月璃为什么用 py', context=context, name_mentioned=True))
+    target = chat._buffers[context.stream.id][0].message_id
+    await _turn(chat, context.stream.id)
+    replyer.text = '<say>刚才说的是开发速度</say>'
+    await chat.send(InboundMessage(text='月璃刚才你说什么', context=context, name_mentioned=True))
+    await _turn(chat, context.stream.id)
+    sent = [row['content'] for row in planner.messages[1] if '已回复消息' in row['content']]
+    assert len(sent) == 1 and f'已回复消息 [{target}]' in sent[0] and '写得快' in sent[0]
+    assert '接住这句' not in sent[0]
+    assert '已回复消息' not in str(replyer.messages[1])
+
+
+async def test_late_failure_excludes_unconfirmed_reply_from_next_turn(db) -> None:
+    planner = _Planner([_reply_call('接住这句')])
+    replyer = _Replyer()
+    chat = _tool_chat(db, planner, replyer, _Broker())
+    context = _group_member(chat._registry, '97531', '小李')
+    await chat.send(InboundMessage(text='月璃为什么用 py', context=context, name_mentioned=True))
+    await _turn(chat, context.stream.id)
+    [entry] = _minds(chat, context.stream.id)
+    chat.note_delivery_failure(context.stream.id, entry['turnId'])
+    assert entry['targetMessageId'] not in chat._responded_message_ids(context.stream.id)
+    replyer.text = '<say>我重新说一下</say>'
+    await chat.send(InboundMessage(text='月璃还在吗', context=context, name_mentioned=True))
+    await _turn(chat, context.stream.id)
+    assert '平台回报发送失败' in str(planner.messages[1])
+    assert '写得快' not in str(planner.messages[1]) + str(replyer.messages[1])
 
 
 async def test_direct_turn_receives_only_own_delivered_group_reply(db) -> None:
@@ -211,7 +246,7 @@ async def test_direct_turn_receives_only_own_delivered_group_reply(db) -> None:
 
 
 async def test_failed_group_dispatch_has_no_cross_stream_reference(db) -> None:
-    """助手正文已写入也不能证明送达。"""
+    """发送失败时，生成过的台词既不进入本会话历史，也不进入跨会话引用。"""
     class FailedBroker(_Broker):
         async def dispatch(self, message: OutboundMessage) -> DeliveryReceipt:
             raise RuntimeError('测试投递失败')
@@ -221,7 +256,7 @@ async def test_failed_group_dispatch_has_no_cross_stream_reference(db) -> None:
     await chat.send(InboundMessage(text='在吗', context=group, name_mentioned=True))
     await _turn(chat, group.stream.id)
     assert event_store.search(kinds=['action_decision']).events[0]['eventStatus'] == 'delivery_failed'
-    assert db.execute("SELECT count(*) FROM messages WHERE role='assistant'").fetchone()[0] == 1
+    assert db.execute("SELECT count(*) FROM messages WHERE role='assistant'").fetchone()[0] == 0
     assert db.execute('SELECT count(*) FROM group_replies').fetchone()[0] == 0
 
 

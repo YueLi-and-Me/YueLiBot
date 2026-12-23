@@ -51,6 +51,9 @@ class MindEntry:
     target_message_id: int | None
     target_name: str | None
     turn_id: int
+    # 只存落库编号，不复制回复正文。历史窗口之外的发言不会借此重新进入提示词。
+    response_id: int | None = None
+    delivery_failed: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为写入 meta 表的驼峰字段字典。"""
@@ -61,6 +64,8 @@ class MindEntry:
             'targetMessageId': self.target_message_id,
             'targetName': self.target_name,
             'turnId': self.turn_id,
+            **({'responseId': self.response_id} if self.response_id is not None else {}),
+            **({'deliveryFailed': True} if self.delivery_failed else {}),
         }
 
     @classmethod
@@ -78,6 +83,8 @@ class MindEntry:
             target_message_id=raw['targetMessageId'],
             target_name=raw['targetName'],
             turn_id=raw['turnId'],
+            response_id=raw.get('responseId'),
+            delivery_failed=raw.get('deliveryFailed', False),
         )
 
     def action_label(self) -> str:
@@ -86,6 +93,8 @@ class MindEntry:
         :return: 例如「回复了凌白」「没有说话」。
         :raises ValueError: 动作不属于终局动作。
         """
+        if self.delivery_failed:
+            return '平台回报发送失败，不能认定对方已收到'
         if self.action == 'reply':
             return f'回复了{self.target_name}'
         if self.action == 'speak':
@@ -123,6 +132,7 @@ class MindLogMixin:
         turn: int,
         outcome: AgentOutcome,
         senders: Mapping[int, int],
+        response_id: int | None = None,
     ) -> None:
         """在终局动作真正生效后写入一条心理活动。
 
@@ -138,6 +148,7 @@ class MindLogMixin:
         :param outcome: 已生效的 Agent 结果，必须带终局决策与校验时刻。
         :param senders: 本回合可选消息 ID 到发送者人物 ID 的映射，用于反查目标
             消息的发送者显示名。
+        :param response_id: 提交到适配器或已在桌面显示的助手消息编号。
         :raises KeyError: 目标消息不在 ``senders`` 内。
         :raises ValueError: 目标消息的发送者在本会话没有显示名。
         副作用：读写 meta 表 ``mind:{stream_id}``。
@@ -159,10 +170,21 @@ class MindLogMixin:
                 else None
             ),
             turn_id=turn,
+            response_id=response_id,
         )
         key = mind_key(context.stream.id)
         entries: List[Dict[str, Any]] = [*self.memory.read_json(key, []), entry.to_dict()]
         self.memory.write_json(key, entries[-self._working_memory_messages:])
+
+    def note_delivery_failure(self, stream_id: int, turn: int) -> None:
+        """适配器异步报告发言失败时，按会话与回合修正动作状态，保留原始记录且不重发。"""
+        key = mind_key(stream_id)
+        entries = self.memory.read_json(key, [])
+        for entry in reversed(entries):
+            if entry['turnId'] == turn and entry.get('responseId') is not None:
+                entry['deliveryFailed'] = True
+                self.memory.write_json(key, entries)
+                return
 
     def _minds_since(self, stream_id: int, since: int) -> List[MindEntry]:
         """读取某会话不早于给定时刻的心理活动，按时间正序。
@@ -193,5 +215,5 @@ class MindLogMixin:
         return frozenset(
             raw['targetMessageId']
             for raw in self.memory.read_json(mind_key(stream_id), [])
-            if raw['action'] in _RESPONDING_ACTIONS
+            if raw['action'] in _RESPONDING_ACTIONS and not raw.get('deliveryFailed')
         )

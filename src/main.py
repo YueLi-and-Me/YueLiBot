@@ -458,7 +458,7 @@ def _build_children(
         children.append(adapter)
 
     if not launch_shell:
-        # 开发时两个终端各跑一边（一边 python bot.py，一边 npm run dev）是既有工作流，
+        # 开发时两个终端各跑一边（一边 python bot.py，一边在桌宠项目运行 npm run dev）是既有工作流，
         # 此时外壳已经在别处运行，再拉一个只会出现两个桌宠。
         logger.info('desktop_shell_suppressed', reason='--no-shell')
         return children
@@ -642,7 +642,7 @@ def main() -> None:
     parser.add_argument(
         "--no-shell",
         action="store_true",
-        help="即使桌宠已开启也不拉起 Electron 外壳；开发时外壳单独跑 npm run dev 用",
+        help="即使桌宠已开启也不拉起 Electron 外壳；开发时在独立桌宠项目中运行 npm run dev 用",
     )
     args = parser.parse_args()
 
@@ -1326,8 +1326,12 @@ def main() -> None:
     logger.info("backend_starting", port=port)
 
     from src.core.api.app import create_app
+    from src.core.api.qq import management_for
+
+    application = create_app(data_dir=data_dir)
+    app_state.chat.attach_social(management_for(application.state))
     config = uvicorn.Config(
-        create_app(),
+        application,
         log_level="warning",
         access_log=False,
         # 给「等在飞 HTTP 任务」加 15 秒上界；超时由 uvicorn 取消残留任务，

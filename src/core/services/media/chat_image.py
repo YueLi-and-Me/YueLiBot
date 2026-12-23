@@ -12,8 +12,9 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Protocol, Sequence
+from typing import Any, AsyncIterator, Callable, List, Protocol, Sequence
 from urllib.parse import unquote, urlsplit
+
 import asyncio
 import base64
 import hashlib
@@ -22,12 +23,14 @@ import ssl
 
 import httpx
 
-from src.core.logging.logger import get_logger
 from src.core.config.schema import Config
 from src.core.llm_models.openai import LlmError
 from src.core.llm_models.snapshot import bind_render_params
+from src.core.logging.logger import get_logger
 from src.core.observe import events as trace
 from src.core.prompts.registry import get_prompt, prompt_metadata
+
+from .turn_images import PreviewCollector
 
 logger = get_logger(__name__)
 
@@ -309,7 +312,8 @@ class ChatImageDescriber:
     async def describe_sources(
         self,
         sources: Sequence[str],
-    ) -> list[str | None]:
+        collector: PreviewCollector | None = None,
+    ) -> List[str | None]:
         """并发下载并描述一组图片来源，结果顺序与输入一致。
 
         :param sources: 普通图片来源列表；支持 ``base64://``、``file://``、
@@ -323,7 +327,7 @@ class ChatImageDescriber:
         if self._protocol_error:
             return [None for _ in sources]
 
-        async def _describe_one(source: str, http: httpx.AsyncClient) -> str | None:
+        async def _describe_one(index: int, source: str, http: httpx.AsyncClient) -> str | None:
             if not source:
                 return None
             try:
@@ -337,6 +341,8 @@ class ChatImageDescriber:
                         limit=MAX_IMAGE_BYTES,
                     )
                     return None
+                if collector is not None:
+                    await collector.capture(image_bytes, False, index)
                 return await self.describe(
                     image_bytes,
                     media_type=_guess_media_type(image_bytes),
@@ -351,13 +357,14 @@ class ChatImageDescriber:
             timeout=IMAGE_DOWNLOAD_TIMEOUT_S, verify=shared_ssl_context(),
         ) as http:
             return list(await asyncio.gather(
-                *(_describe_one(source, http) for source in sources)
+                *(_describe_one(index, source, http) for index, source in enumerate(sources))
             ))
 
     async def describe_emoji_sources(
         self,
         sources: Sequence[str],
-    ) -> list[DescribedEmoji | None]:
+        collector: PreviewCollector | None = None,
+    ) -> List[DescribedEmoji | None]:
         """并发读取表情包，并只生成最多五个情绪或语气标签。
 
         :param sources: 与正文 ``[表情包]`` 顺序一致的图片来源。
@@ -378,6 +385,7 @@ class ChatImageDescriber:
             return [None for _ in sources]
 
         async def _describe_one(
+            index: int,
             source: str,
             http: httpx.AsyncClient,
         ) -> DescribedEmoji | None:
@@ -393,6 +401,8 @@ class ChatImageDescriber:
                             limit=MAX_IMAGE_BYTES,
                         )
                     return None
+                if collector is not None:
+                    await collector.capture(image_bytes, True, index)
                 digest = hashlib.sha256(image_bytes).hexdigest()
                 media_type = _guess_media_type(image_bytes)
                 known_tags = (
@@ -441,7 +451,7 @@ class ChatImageDescriber:
             timeout=IMAGE_DOWNLOAD_TIMEOUT_S, verify=shared_ssl_context(),
         ) as http:
             return list(await asyncio.gather(
-                *(_describe_one(source, http) for source in sources)
+                *(_describe_one(index, source, http) for index, source in enumerate(sources))
             ))
 
     def can_describe_images(self) -> bool:

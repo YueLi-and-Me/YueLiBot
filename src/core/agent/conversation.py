@@ -41,7 +41,7 @@ DELIBERATE / FORCE 候选上调用。
 from __future__ import annotations
 
 from contextlib import aclosing
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Sequence, Set, Tuple, cast
 
 import asyncio
@@ -428,6 +428,20 @@ def _parse_length(raw: str | None) -> ReplyLength | None:
     raise IllegalActionError(f'未知回复篇幅：{raw}')
 
 
+@dataclass
+class TurnExchange:
+    """仅在一次实时回合内共享检索记录、工具观察和待发言检查，不跨会话缓存。"""
+
+    searches: SearchHistory = field(default_factory=SearchHistory)
+    observations: List[Tuple[str, str, str]] = field(default_factory=list)
+    reviewing: bool = False
+    check_draft: Callable[[str], str | None] | None = None
+
+    def review_budget(self, total: int) -> int:
+        """发言之后只允许动用原预算中剩余的一次本地查证。"""
+        return min(1, max(0, total - len(self.observations)))
+
+
 class ConversationAgent:
     """唯一能产出用户可见内容的模型 Agent。
 
@@ -507,6 +521,7 @@ class ConversationAgent:
         on_round: Callable[[AgentOutcome], None] | None = None,
         replyer_messages: Callable[[DecisionHead, Sequence[Tuple[str, str, str]]], Awaitable[List[Dict]]] | None = None,
         signal: asyncio.Event | None = None,
+        exchange: TurnExchange | None = None,
     ) -> AgentOutcome:
         """执行一个回合：若干认知轮之后给出终局动作，并逐轮落账。
 
@@ -539,6 +554,7 @@ class ConversationAgent:
             表达选择这类模型往返，因此是异步的。省略它（或未注入 replyer）即退回
             单次调用，正文仍从决策流里取。
         :param signal: 可选的取消事件，透传给模型提供方，跨轮持续有效。
+        :param exchange: 当前发言与发言后复核共享的记录；省略时各次调用隔离。
 
         :return: 携带终局决策、事件状态与完整审计事件的 AgentOutcome。
         :raises LlmError: kind 为 aborted 时原样上抛，表示用户主动中断。
@@ -558,10 +574,16 @@ class ConversationAgent:
             cognitive_scope is not None or external_tool_enabled
         )
         rounds_left = cognitive_rounds if react_enabled else 0
-        searches = SearchHistory()
+        if exchange is None:
+            exchange = TurnExchange()
+        searches = exchange.searches
         working_messages = list(messages)
+        if exchange.reviewing and exchange.observations:
+            # 恢复同一水位查到的事实，不重放指令或调用。回执仍紧邻本次决策。
+            prior = _observation_messages(exchange.observations, final_round=False, flattened=True)
+            working_messages[-1:-1] = prior
         external_materials: List[Tuple[str, str, str]] = []
-        round_index = 0
+        round_index = len(exchange.observations)
         while True:
             # 调用方给的动作集是权威的：它已经按 stream、门控态、平台能力与初始
             # 预算算过一次。这里只根据剩余轮数和已查过的内容做减法，
@@ -575,6 +597,7 @@ class ConversationAgent:
                 gate_inputs,
                 gate_reason_codes,
                 searches=searches,
+                exchange=exchange,
                 round_index=round_index,
                 cognitive_rounds_used=round_index,
                 prompt_hash=prompt_hash,
@@ -590,6 +613,7 @@ class ConversationAgent:
                 external_materials=external_materials,
                 signal=signal,
             )
+            exchange.observations.extend(outcome.cognitive_steps)
             if outcome.event_status != 'cognitive_step':
                 return outcome
             # 只执行了外部只读工具的轮没有 ConversationDecision，明细在
@@ -621,6 +645,7 @@ class ConversationAgent:
         gate_reason_codes: tuple[str, ...],
         *,
         searches: SearchHistory,
+        exchange: TurnExchange,
         round_index: int,
         cognitive_rounds_used: int,
         prompt_hash: str,
@@ -668,6 +693,7 @@ class ConversationAgent:
                     gate_inputs,
                     gate_reason_codes,
                     searches=searches,
+                    exchange=exchange,
                     round_index=round_index,
                     cognitive_rounds_used=cognitive_rounds_used,
                     prompt_hash=prompt_hash,
@@ -697,6 +723,7 @@ class ConversationAgent:
         gate_reason_codes: tuple[str, ...],
         *,
         searches: SearchHistory,
+        exchange: TurnExchange,
         round_index: int,
         cognitive_rounds_used: int,
         prompt_hash: str,
@@ -815,7 +842,7 @@ class ConversationAgent:
                 ),
                 available_tools=(
                     self._tool_registry.available_tool_names(frame)
-                    if self._tool_calling and self._tool_registry is not None
+                    if self._tool_calling and self._tool_registry is not None and not exchange.reviewing
                     else ()
                 ),
             )
@@ -844,7 +871,7 @@ class ConversationAgent:
             if self._tool_calling:
                 tools = (
                     self._tool_registry.build_tool_definitions(frame)
-                    if self._tool_registry is not None
+                    if self._tool_registry is not None and not exchange.reviewing
                     else build_tool_definitions(frame)
                 )
             else:
@@ -915,6 +942,14 @@ class ConversationAgent:
                                 if self._tool_registry is not None
                                 else None
                             )
+                            if exchange.reviewing:
+                                # 只能查证本地授权记录。即使模型越过声明，也不得执行额外工具。
+                                if call_name not in frame.available_actions:
+                                    raise IllegalActionError('复核阶段不可执行此工具')
+                                if steps:
+                                    # 查证结果还没回到决策层，同一批中预先写好的补话或结束都先作废。
+                                    _emit_discarded_tool_call(call, frame, round_index)
+                                    continue
                             if resolved is not None and resolved.kind == 'tool':
                                 # 外部只读工具：执行后与认知工具同列 steps，共用
                                 # 预算与回灌通道，因此不会自成一条并行的轮次语义。
@@ -1117,6 +1152,7 @@ class ConversationAgent:
                 )
                 await self._stream_body(
                     await replyer_messages(planned_head, materials),
+                    check_draft=exchange.check_draft,
                     release=release,
                     on_chunk=on_chunk,
                     body_parts=body_parts,
@@ -1340,6 +1376,7 @@ class ConversationAgent:
         self,
         messages: list[dict],
         *,
+        check_draft: Callable[[str], str | None] | None,
         release: Callable[[list[ParseEvent]], Awaitable[None]],
         on_chunk: Callable[[dict[str, Any]], None] | None,
         body_parts: list[str],
@@ -1358,13 +1395,14 @@ class ConversationAgent:
 
         :param messages: 调用方组装好的回复生成消息序列。
         :param release: 事件放行回调，与决策流同一个。
+        :param check_draft: 只检查可见台词，返回明确的重写原因或 None。
         :param on_chunk: 可选的原生分片回调，供调用方转发流式观测事件。
         :param body_parts: 正文累积列表，就地追加。
         :param emoji_emotions: 表情包目标情绪累积列表，就地追加。
         :param signal: 可选取消事件。
         :raises LlmError: 由调用处的既有分支转成失败状态；aborted 原样上抛。
         :raises ResponseProtocolError: 回复缺少非空 ``<say>`` 或出现标签外正文。
-        副作用：一次模型往返；协议完整有效时通过 release 放出暂存事件。
+        副作用：通常一次模型往返；检查未通过最多重写一次，仅放行最终有效事件。
         """
         # 路由按候选校验，校验失败时不能留下上一个候选的事件或副作用。
         # 非路由调用者也要经过同一解析器，避免它们未调用校验器时隐式放行裸文本。
@@ -1374,26 +1412,45 @@ class ConversationAgent:
             nonlocal validated
             validated = (text, _parse_reply_body(text))
 
-        parts: List[str] = []
         assert self._replyer is not None
-        async with aclosing(
-            self._replyer.stream(
-                messages=messages,
-                temperature=self._replyer_temperature,
-                max_tokens=self._replyer_max_tokens,
-                signal=signal,
-                response_validator=validate,
-            )
-        ) as stream:
-            async for chunk in stream:
+        for attempt in range(2):
+            validated = None
+            chunks: List[Dict[str, Any]] = []
+            async with aclosing(
+                self._replyer.stream(
+                    messages=messages,
+                    temperature=self._replyer_temperature,
+                    max_tokens=self._replyer_max_tokens,
+                    signal=signal,
+                    response_validator=validate,
+                )
+            ) as stream:
+                async for chunk in stream:
+                    chunks.append(chunk)
+                    if check_draft is None and on_chunk is not None:
+                        on_chunk(chunk)
+            raw = ''.join(chunk['text'] for chunk in chunks if chunk.get('text'))
+            events = validated[1] if validated is not None and validated[0] == raw else _parse_reply_body(raw)
+            if check_draft is None:
+                break
+            visible = ''.join(event.value for event in events if isinstance(event, TextEvent))
+            issue = check_draft(visible)
+            if issue is None:
                 if on_chunk is not None:
-                    on_chunk(chunk)
-                text = chunk.get('text')
-                if text:
-                    parts.append(text)
-        # 完整协议通过后才放行，后段错误不能让前段台词、TTS 或情绪副作用提前生效。
-        raw = ''.join(parts)
-        events = validated[1] if validated is not None and validated[0] == raw else _parse_reply_body(raw)
+                    for chunk in chunks:
+                        on_chunk(chunk)
+                break
+            trace.emit('reply_draft_rejected', reason=issue, attempt=attempt + 1)
+            if attempt:
+                raise ResponseProtocolError(f'重写后仍未通过发言检查：{issue}')
+            if signal is not None and signal.is_set():
+                raise LlmError('aborted', '新消息到达，取消重写')
+            # 只交回草稿正文和具体原因。废稿的表情、情绪与约定事件不进入下游。
+            messages = [*messages, {
+                'role': 'user',
+                'content': '\n\n【未发送草稿】' + json.dumps(visible, ensure_ascii=False)
+                           + '\n修改原因：' + issue + '。按原协议重新写一次，不要解释修改过程。',
+            }]
         await release(events)
         body_parts.extend(event.value for event in events if isinstance(event, TextEvent))
         emoji_emotions.extend(event.label for event in events if isinstance(event, EmojiEvent))

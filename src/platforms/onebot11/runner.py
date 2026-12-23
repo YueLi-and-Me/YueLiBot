@@ -15,12 +15,13 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Mapping, Set, Tuple
 from urllib.parse import urlsplit
-import asyncio
 
+import asyncio
 import httpx
 
 from src.core.logging.logger import get_logger
 from src.core.platform_io.forward import ForwardMessageTree
+from src.core.platform_io.qq_management import GROUP_NOTICES
 
 from .backend import BackendClient, BackendOutbound, BackendPoke, BackendReaction
 from .config import AdapterDocument
@@ -39,6 +40,7 @@ from .forward import (
 )
 from .forward_archive import archive_request, expand_archive, needs_archive
 from .group_history import shared_group_history
+from .management import ManagementLink
 from .segments import (
     FORWARD_PLACEHOLDER,
     FORWARD_UNREADABLE_PLACEHOLDER,
@@ -94,7 +96,7 @@ class OneBot11Runner:
         :param transport: 可选的协议传输实现；为空时创建真实的
             :class:`OneBot11Transport`，测试可传入替身。
         :param backend: 可选的主体客户端；为空时创建 :class:`BackendClient`。
-        :param adapter_id: 上报能力时标注的插件标识；``capability_probe`` 为空时无意义。
+        :param adapter_id: 上报能力和注册管理通道时标注的插件标识。
         :param read_forward_archive: 当前插件能否只读获取合并转发的压缩原包。
         :param capability_probe: 可选回调，返回协议端实测可用的能力名。在协议端与
             主体都连上、开始收发之前调用，结果由本运行器提交给主体——探测归插件、
@@ -109,6 +111,7 @@ class OneBot11Runner:
         self._token = token
         self._transport = transport or OneBot11Transport(config.napcat)
         self._backend = backend or BackendClient(backend_port, token)
+        self._management = ManagementLink(backend_port, token, self._transport, adapter_id, config)
         self._adapter_id = adapter_id
         self._capability_probe = capability_probe
         self._read_forward_archive = read_forward_archive
@@ -239,27 +242,27 @@ class OneBot11Runner:
             await self._transport.close()
 
     async def _serve_connected(self, self_id: str, self_name: str) -> None:
-        """并发运行协议入站和主体出站两个消费者。
+        """并发处理协议入站、主体出站和 QQ 管理通道。
 
         :param self_id: 协议端实际登录的 QQ 号。
         :param self_name: 协议端实际登录昵称。
-        :return: 两个消费者都结束前不会正常返回。
         :raises Exception: 任一消费者抛出异常，或任一任务提前结束。
-        副作用：创建两个异步任务；一个任务结束后取消另一个任务。
-        :performance: 两个消费者并行运行，但每个方向保持单消费者顺序。
+        副作用：每个方向保持单消费者顺序，任一任务结束时取消其余任务。
         """
-        event_task = asyncio.create_task(self._consume_protocol_events(self_id, self_name))
-        outbound_task = asyncio.create_task(self._consume_backend_outbound())
-        done, pending = await asyncio.wait(
-            {event_task, outbound_task},
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
-        for task in done:
-            task.result()
-        raise RuntimeError('QQ 适配器连接任务提前结束')
+        tasks = {
+            asyncio.create_task(self._consume_protocol_events(self_id, self_name)),
+            asyncio.create_task(self._consume_backend_outbound()),
+            asyncio.create_task(self._management.run(self_id, self_name)),
+        }
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+            raise RuntimeError('QQ 适配器连接任务提前结束')
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _backfill_recent_group_history(self, self_id: str, self_name: str) -> None:
         """拉取白名单群的最近历史，只观察落库不触发回复。"""
@@ -947,8 +950,12 @@ class OneBot11Runner:
                 continue
             if kind == 'heartbeat':
                 continue
-            if kind == 'request':
-                logger.info('忽略 QQ request 事件', requestType=payload.get('request_type'))
+            if payload.get('post_type') == 'notice' and payload.get('notice_type') in GROUP_NOTICES:
+                # 仅通知管理端使相应群快照过期，保留原有通知处理链。
+                self._management.publish(self_id, payload)
+            if kind == 'request' or payload.get('notice_type') == 'friend_add':
+                # 申请留言仅供管理者审核，不进入普通聊天与工具执行链。
+                self._management.publish(self_id, payload)
                 continue
             if kind == 'self_message':
                 logger.info('忽略 QQ 自发消息', messageId=payload.get('message_id'))
@@ -1150,7 +1157,8 @@ class OneBot11Runner:
             if history is not None:
                 event = replace(event, shared_group_history=history)
             try:
-                await self._backend.submit_inbound(event)
+                account = self_id if str(payload.get('self_id', self_id)) == self_id else ''
+                await self._backend.submit_inbound(replace(event, bot_account=account))
             except httpx.ReadTimeout as exc:
                 logger.error(
                     'QQ 入站消息提交超时',
@@ -1197,6 +1205,8 @@ class OneBot11Runner:
                 target_label = '群聊目标'
             else:
                 raise ValueError(f'QQ 出站 streamKind 不受支持：{outbound.stream_kind}')
+            sent = 0
+            failure = ''
             try:
                 # 文字与表情包分别调用 action，让 QQ 生成独立消息气泡；先完整组装
                 # 所有批次，避免元数据错误发生在文字已经发送之后。
@@ -1226,8 +1236,10 @@ class OneBot11Runner:
                             'message': message_segments,
                         },
                     )
+                    sent += 1
                     last_sent[outbound.stream_id] = loop.time()
-            except (ActionError, asyncio.TimeoutError) as exc:
+            except (ActionError, asyncio.TimeoutError, ValueError) as exc:
+                failure = str(exc) or type(exc).__name__
                 logger.error(
                     'QQ 消息发送失败',
                     streamId=outbound.stream_id,
@@ -1235,12 +1247,19 @@ class OneBot11Runner:
                     targetId=outbound.stream_external_id,
                     error=str(exc),
                 )
+            # 同一回合可能有两次投递。带标识的失败只走精确回执通道，避免把首条改成失败。
+            if outbound.receipt_id:
+                try:
+                    await self._backend.report_send_result(outbound, sent, failure)
+                except Exception as exc:
+                    logger.error('QQ 发送结果未送达主体', turnId=outbound.turn_id, error=str(exc))
+            elif failure:
                 await self._report_delivery_failure(
                     stream_id=outbound.stream_id,
                     turn_id=outbound.turn_id,
                     action='send',
                     target=outbound.stream_external_id,
-                    error=str(exc),
+                    error=failure,
                 )
 
     async def _report_delivery_failure(

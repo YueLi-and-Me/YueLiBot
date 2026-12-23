@@ -22,6 +22,7 @@ from .segments import (
     image_source_urls,
     mentions_user,
     message_to_text,
+    quoted_message_ids,
     video_sources,
 )
 
@@ -62,6 +63,7 @@ class QqInboundEvent:
     # 用户亲手输入的文字，不含引用摘要、提及显示名等适配器合成的转述；主体只拿它
     # 做名字点名匹配。None 表示不单独提交，主体按 text 全部由用户所写处理。
     authored_text: str | None = None
+    bot_account: str = ''
     # 普通图片下载来源；顺序与 text 中的 [图片] 占位符一致。
     # 适配器只传来源引用，下载与 VLM 描述由主体后台执行，避免阻塞串行入站循环。
     image_sources: tuple[str, ...] = ()
@@ -86,6 +88,7 @@ class QqInboundEvent:
     forward_messages: Tuple[ForwardMessageTree, ...] = ()
     # 仅本次私聊查询使用，不与入站正文合并。
     shared_group_history: SharedGroupHistory | None = None
+    quoted_ids: Tuple[str, ...] = ()
 
 
 def build_poke_inbound_event(
@@ -500,6 +503,7 @@ def parse_inbound_event(
         emoji_sub_types=emoji_sub_types(raw_segments),
         video_sources=video_sources(raw_segments),
         replied_to_me=replied_to_me,
+        quoted_ids=quoted_message_ids(raw_segments),
     )
 
 

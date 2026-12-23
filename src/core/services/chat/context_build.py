@@ -52,6 +52,9 @@ from .state import _PreparedTurnContext, _RetrievalTrace
 
 logger = get_logger(__name__)
 
+# 表达样本只调整口吻。超过等待窗口时使用原有人设，不延误正文生成。
+EXPRESSION_WAIT_SECONDS = 2.0
+
 
 class ContextBuildMixin:
 
@@ -129,10 +132,18 @@ class ContextBuildMixin:
         self._mark_stage(context, EXPRESSION)
         try:
             # 只把最近历史传给选择器，避免表达习惯选择占用完整上下文预算。
-            picked = await self._expression_selector.select(
-                query, history[-8:], pool, signal=signal,
-                responded=responded, reference=reference,
-            )
+            deadline = asyncio.timeout(EXPRESSION_WAIT_SECONDS if self._split_replyer else None)
+            async with deadline:
+                picked = await self._expression_selector.select(
+                    query, history[-8:], pool, signal=signal,
+                    responded=responded, reference=reference,
+                )
+        except TimeoutError:
+            if not deadline.expired():
+                raise
+            trace.emit('expression_select', source='timeout', count=0, pool=len(pool), total=total,
+                       limitSeconds=EXPRESSION_WAIT_SECONDS)
+            return []
         except LlmError as exc:
             if exc.kind == 'aborted':
                 raise
@@ -351,6 +362,23 @@ class ContextBuildMixin:
         kept = apply_pool_percentile([fact.score for fact in pool])
         return pool[:kept]
 
+    def _live_impression(self, context: ConversationContext, now: int) -> str | None:
+        """当前回合只消费有效缓存。每个会话最多一个刷新任务，后续回合共享刷新结果。"""
+        stream_id = context.stream.id
+        cached = self._impressions.cached(stream_id, now)
+        if cached is not None or stream_id in self._impression_tasks:
+            return cached
+
+        def finished(task: asyncio.Task[str | None]) -> None:
+            self._impression_tasks.pop(stream_id, None)
+            if not task.cancelled() and (error := task.exception()) is not None:
+                logger.error('会话印象后台更新失败', streamId=stream_id, exc_info=error)
+
+        task = asyncio.create_task(self._conversation_impression(context, now))
+        self._impression_tasks[stream_id] = task
+        task.add_done_callback(finished)
+        return None
+
     async def _conversation_impression(
         self,
         context: ConversationContext,
@@ -480,6 +508,12 @@ class ContextBuildMixin:
             self._working_memory_messages,
             user_message_id_watermark,
         )
+        # WebSocket 接收成功后，平台仍可能异步报告失败。保留账本，避免两阶段
+        # 把可能未送达的台词当作对方已知的事实。决策可能早于窗口内第一条消息。
+        recent_actions = self._minds_since(context.stream.id, 0)
+        failed_ids = {entry.response_id for entry in recent_actions if entry.delivery_failed}
+        if failed_ids:
+            wm = [item for item in wm if item.message_id not in failed_ids]
         # raw_history 还服务于旧管线和表达选择器，继续保留角色交替所需的逻辑
         # 顺序；工具 Agent 单独读取原始落库顺序的拍平变体。这样 shadow 开工具
         # 时也不会悄悄改变随后那次旧管线调用的可见行为。
@@ -501,7 +535,7 @@ class ContextBuildMixin:
                 agent_wm,
                 label_message_ids=True,
                 flatten=True,
-                minds=self._minds_since(context.stream.id, agent_wm[0].created_at),
+                minds=[entry for entry in recent_actions if entry.at >= agent_wm[0].created_at],
             )
             if self._tool_calling and agent_wm
             else agent_history
@@ -623,6 +657,8 @@ class ContextBuildMixin:
                 '不必逐条接。有人追问、纠正或认真求助时，先回应具体的事。'
                 '句尾（？）可能是自己吐槽自己，是否在提问看正文。（x）或（×）可以划掉前一种说法，'
                 '（√）表示认同，连用时常拿前后反差开玩笑。'
+                '\n先看当前这句话在说什么、说给谁。换话题或被纠正后就跟着新内容走。'
+                '以前一起开的玩笑、临时扮演的关系和称呼只在双方还接着玩时有效。'
             )
             if not decision_only:
                 source_rules += (
@@ -637,6 +673,7 @@ class ContextBuildMixin:
                     f'\n本次回复对象为消息 [{prepared.reply_target_id}] 的发送者 {target}。'
                     '称呼和关系按这位发送者确定。引用、转述和发言背景都不能改变回复对象，'
                     '不要把被提及者的经历或关系套给发送者。'
+                    '发言资料里的理解可能有误，和目标原话冲突时以原话为准。'
                 )
 
         feedback_cfg = self._cfg.memory_feedback
@@ -878,6 +915,11 @@ class ContextBuildMixin:
         history: list[dict] = []
         last_stamped_date: date | None = None
         pending: List[MindEntry] = list(minds)
+        # 按助手行主键对齐回执，不用相邻位置猜测，群友可在生成和投递期间插话。
+        responded_to = {
+            entry.response_id: entry.target_message_id for entry in minds
+            if entry.response_id is not None and entry.target_message_id is not None
+        }
 
         def stamp_for(at: int) -> str:
             """按聊天记录口径格式化时间戳：同一天只写时分，跨天时带上月日。"""
@@ -935,7 +977,9 @@ class ContextBuildMixin:
                 if message.role == 'user':
                     content = f'[{message.message_id}] {content}'
                 elif message.role == 'assistant':
-                    content = f'[我] {content}'
+                    target = responded_to.get(message.message_id)
+                    receipt = f'（已回复消息 [{target}]）' if target is not None else ''
+                    content = f'[我] {receipt}{content}'
             history.append({'role': role, 'content': content})
         # 晚于最后一条消息的想法（例如看完最后几条之后她选择了沉默）接在末尾。
         flush_minds(float('inf'), include_equal=True)

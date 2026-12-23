@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from typing import Any, AsyncIterator
+from unittest.mock import create_autospec
 
 import asyncio
 
 from src.core.config.schema import Config
 from src.core.memory.store import FactInput
 from src.core.observe.store import event_store
-from src.core.platform_io.types import InboundMessage
+from src.core.platform_io.broker import PlatformBroker
+from src.core.platform_io.driver import PlatformDriver
+from src.core.platform_io.types import DeliveryReceipt, InboundMessage
 from src.core.services.chat import ChatService
 
 
@@ -118,7 +121,8 @@ async def test_group_buffer_starts_with_one_persons_contiguous_prefix(db) -> Non
 
 async def test_adjacent_group_batch_keeps_previous_assistant_reply_in_history(db) -> None:
     provider = _AdjacentGroupProvider()
-    chat = ChatService(db, provider, provider, provider, _noop, cfg=Config())
+    broker = PlatformBroker()
+    chat = ChatService(db, provider, provider, provider, _noop, cfg=Config(), broker=broker)
     alice = chat._registry.resolve_inbound(
         'qq', 'group', 'group-adjacent', 'alice', 'Alice', 'Alice', 1_800_000_000_000,
     )
@@ -129,6 +133,13 @@ async def test_adjacent_group_batch_keeps_previous_assistant_reply_in_history(db
         'qq', 'group', 'group-adjacent', 'charlie', 'Charlie', 'Charlie', 1_800_000_000_002,
     )
 
+    # 群聊回复只有在平台确认投递后才进入历史，两个批次分别使用独立回执。
+    driver = create_autospec(PlatformDriver, instance=True)
+    driver.send.side_effect = [
+        DeliveryReceipt(platform='qq', stream_id=alice.stream.id, external_message_ids=[identifier])
+        for identifier in ('101', '102')
+    ]
+    broker.register(alice.stream.id, driver)
     await chat.send(InboundMessage(text='Alice先说', context=alice))
     await chat.send(InboundMessage(text='Bob随后说', context=bob))
     await chat._tick()
@@ -137,6 +148,7 @@ async def test_adjacent_group_batch_keeps_previous_assistant_reply_in_history(db
     await provider.second_started.wait()
     await chat.send(InboundMessage(text='Charlie在第二轮开始后才说', context=charlie))
 
+    driver.send.assert_awaited_once()
     second_history = '\n'.join(message['content'] for message in provider.calls[1])
     assert '刚刚回复 Alice 的正文' in second_history
     assert 'Charlie在第二轮开始后才说' not in second_history

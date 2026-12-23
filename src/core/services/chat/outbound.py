@@ -13,6 +13,7 @@ from base64 import b64encode
 from difflib import SequenceMatcher
 from html import escape
 from typing import List, Tuple
+from uuid import uuid4
 
 import asyncio
 import inspect
@@ -344,6 +345,17 @@ class OutboundDispatchMixin:
         # 此时只能不引用；不得以内部 ID 冒充平台编号投递。
         return self.memory.external_message_id(context.stream.id, target_id)
 
+    def confirm_send(self, stream_id: int, turn: int, receipt_id: str, sent: int, error: str) -> bool:
+        """仅接受当前投递的一次终态回报，成功数须与总数及错误状态一致。"""
+        pending = self._pending_sends.get((stream_id, turn, receipt_id))
+        if pending is None:
+            return False
+        total, result = pending
+        if result.done() or not 0 <= sent <= total or bool(error) != (sent < total):
+            return False
+        result.set_result((sent, error))
+        return True
+
     async def _dispatch_outbound(
         self,
         context: ConversationContext,
@@ -353,7 +365,9 @@ class OutboundDispatchMixin:
         quote_external_message_id: str | None = None,
         voice_segments: List[bool] | None = None,
         cancel_event: asyncio.Event | None = None,
-    ) -> None:
+        confirm: bool = False,
+        watermark: int | None = None,
+    ) -> int:
         """将非桌面整轮回复交给平台 broker。
 
         :param context: 目标会话上下文。
@@ -364,6 +378,9 @@ class OutboundDispatchMixin:
             ``None`` 表示不引用。
         :param voice_segments: 与台词对齐的语音选择；缺省表示全部为文字。
         :param cancel_event: 回合取消信号；合成完成后仍需检查，避免中断后补发语音。
+        :param confirm: 等待协议端按本次标识确认实际发送的气泡。
+        :param watermark: 补充发言依据的消息水位，过期则不投递。
+        :return: 已确认的连续气泡数，未要求确认时按提交数量计算。
 
         副作用：
             可能调用平台驱动并写入投递观察事件；空列表只记录警告并返回。
@@ -381,7 +398,7 @@ class OutboundDispatchMixin:
             raise RuntimeError('非桌面 stream 未配置 PlatformBroker')
         if not segments and not emoji_items:
             logger.warning('outbound_reply_empty', streamId=context.stream.id, turnId=turn)
-            return
+            return 0
         # Broker 负责平台驱动选择和失败归一化；图片引用由 QQ 驱动透传给适配器。
         emoji_refs = tuple(reference for _emotion, reference, _sub_type in emoji_items)
         voice_data: List[str] = []
@@ -409,7 +426,11 @@ class OutboundDispatchMixin:
                         raise DeliveryError(f'QQ 语音合成失败：{exc}') from exc
         if cancel_event is not None and cancel_event.is_set():
             raise asyncio.CancelledError()
-        receipt = await self._broker.dispatch(OutboundMessage(
+        if watermark is not None and self.memory.has_user_messages_after(context.stream.id, watermark):
+            return 0
+        receipt_id = uuid4().hex if confirm else ''
+        message = OutboundMessage(
+            receipt_id=receipt_id,
             stream=context.stream,
             segments=segments,
             emoji_refs=emoji_refs,
@@ -418,13 +439,38 @@ class OutboundDispatchMixin:
             quote_external_message_id=quote_external_message_id,
             turn_id=turn,
             voice_data=tuple(voice_data),
-        ))
+        )
+        total = len(segments) + len(emoji_items)
+        sent = total
+        key = (context.stream.id, turn, receipt_id)
+        if confirm:
+            # 先登记再推送，允许本机适配器在 dispatch 返回之前就报回结果。
+            result = asyncio.get_running_loop().create_future()
+            self._pending_sends[key] = (total, result)
+        try:
+            receipt = await self._broker.dispatch(message)
+            if confirm:
+                try:
+                    sent, error = await asyncio.wait_for(result, 30 + sum(message.batch_delays_ms) / 1000)
+                except asyncio.TimeoutError as exc:
+                    raise DeliveryError('QQ 发送结果超时，状态未知，不重发') from exc
+                trace.emit('reply_send_result', turnId=turn, streamId=context.stream.id,
+                           sent=sent, total=total, success=not error)
+                if not sent:
+                    raise DeliveryError(f'QQ 发送未获成功回执：{error}')
+                if error:
+                    logger.error('QQ 仅部分气泡发送成功', turnId=turn, sent=sent, total=total, error=error)
+                    trace.emit('delivery_failed', turnId=turn, streamId=context.stream.id,
+                               platform='qq', action='send', detail=error, sent=sent, total=total)
+        finally:
+            if confirm:
+                self._pending_sends.pop(key, None)
         # 只有拿到投递回执（发送成功）才回写使用记录；发送失败不动两列，
         # 淘汰判据不允许把「没发出去」记成「用过」。引用刚被 select 选中却又
         # 回写不到一行，说明库在选中与投递之间被并发改写（淘汰或删除），
         # 属于缺陷而非正常竞态，必须留警告而不是静默丢账。
         if self._emoji_library is not None:
-            for emotion, reference, _sub_type in emoji_items:
+            for emotion, reference, _sub_type in emoji_items[:max(0, sent - len(segments))]:
                 content_hash = _send_ref_content_hash(reference)
                 if not self._emoji_library.record_use(reference):
                     logger.warning(
@@ -440,12 +486,14 @@ class OutboundDispatchMixin:
                         hash=content_hash[:8],
                         emotion=emotion,
                     )
-        trace.emit(
-            'outbound_delivered',
-            platform=receipt.platform,
-            streamId=receipt.stream_id,
-            turnId=turn,
-        )
+        if sent == total:
+            trace.emit(
+                'outbound_delivered',
+                platform=receipt.platform,
+                streamId=receipt.stream_id,
+                turnId=turn,
+            )
+        return sent
 
     def _batch_delays_ms(self, segments: list[str], emoji_count: int) -> tuple[int, ...]:
         """按人格配置算出每个发送批次发出前的停顿。

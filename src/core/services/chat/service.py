@@ -46,6 +46,14 @@ from src.core.services.media.chat_video import (
 )
 from src.core.services.media.emoji import EmojiBannedError, EmojiContentRejectedError, EmojiLibrary
 from src.core.services.media.sticker_search import STICKER_SEARCH_SPEC, StickerSearch
+from src.core.services.media.turn_images import (
+    ImageLink,
+    PreviewCollector,
+    REPLYER_LIMIT,
+    RecentImages,
+    attach_images,
+    select_images,
+)
 from src.core.services.console.trace_console import (
     mark_turn_start,
     render_action_decision,
@@ -56,10 +64,14 @@ from src.core.services.console.trace_console import (
 )
 from src.core.services.console.turn_panel import ToolRun, note_tool_run
 from src.core.services.maintenance.vector import VectorService
+from src.core.services.qq.service import Management
+from src.core.services.qq.social import SocialService
+from src.core.services.qq.social_intent import SocialLanguage
 
 from src.core.agent.character import pick_tone
 from src.core.agent.action import ActionContext, ActionPolicy, AlwaysReplyPolicy, TurnPlanner
 from src.core.agent.action_protocol import (
+    COGNITIVE_ACTIONS,
     REACTION_IDS,
     ActionDecisionEvent,
     DecisionFrame,
@@ -71,12 +83,12 @@ from src.core.agent.action_protocol import (
 )
 from src.core.agent.cognition import (
     CognitiveScope,
-    InspectAction,
     ConsultAction,
+    InspectAction,
     RecallAction,
     RerankScores,
 )
-from src.core.agent.conversation import AgentOutcome, ConversationAgent
+from src.core.agent.conversation import AgentOutcome, ConversationAgent, TurnExchange
 from src.core.agent.observer import SceneObserver, SceneSnapshot
 from src.core.agent.conversation_gate import NATURAL_REPLY_WINDOW_MS, ONGOING_TOPIC_MESSAGE_SPAN
 from src.core.agent.expression import render_expression_habits
@@ -187,7 +199,7 @@ from .constants import (
 )
 
 
-from .agent_protocol import RESPONDED_NOTE, AgentProtocolMixin
+from .agent_protocol import RESPONDED_NOTE, AgentProtocolMixin, reply_source_notes
 from .background import BackgroundTaskMixin
 from .capabilities import PlatformCapabilityMixin
 from .context_build import ContextBuildMixin
@@ -197,6 +209,7 @@ from .group_observe import GroupObservationMixin
 from .mind import MindLogMixin
 from .outbound import OutboundDispatchMixin, _send_ref_content_hash
 from .profiles import PersonProfileMixin
+from .reply_context import ReplyContext, check_draft
 from .scene import SceneObservationMixin
 from .helpers import (
     _emoji_history_markup,
@@ -212,6 +225,7 @@ from .state import (
     _InflightTurn,
     _PreparedTurnContext,
     _RecentPartners,
+    _ReplyFeedback,
     _RoundResult,
     _SessionState,
     _TurnControl,
@@ -311,6 +325,7 @@ class ChatService(
         self._synthesize_audio: Callable[[str], Awaitable[bytes]] | None = None
         self._broker = broker
         self._image_describer = image_describer
+        self._recent_images = RecentImages()
         self._video_describer = video_describer
         self._emoji_library = emoji_library
         # 按范围暂不看的视频登记（按 stream）；「跟她有关」的消息入缓冲时按窗口补看。
@@ -513,10 +528,12 @@ class ChatService(
         self._regex_rule_rng = random.Random()
         self.memory = MemoryStore(db)
         # 会话印象是事实检索的第二检索词；状态只在进程内，复用 memory 模型槽。
+        self._impression_tasks: Dict[int, asyncio.Task[str | None]] = {}
         self._impressions = ConversationImpressions(
             self.memory, memory_provider, conversation.working_memory_messages,
         )
         self._registry = StreamRegistry(db)
+        self.social: SocialService | None = None
         # 认知动作只在 ReAct 开启时构造：轮次预算为 0 时执行器永远不会被调用，
         # 持有它只会让「关闭即回退到单轮」这条性质多一处需要复核的地方。
         # 情景分析有自己的模型槽。它最初借用摘要那一档（同为「把一段历史概括成
@@ -595,6 +612,7 @@ class ChatService(
         self._stop = asyncio.Event()
         self._wake = asyncio.Event()
         self._sessions: dict[int, _SessionState] = {}
+        self._pending_sends: Dict[Tuple[int, int, str], Tuple[int, asyncio.Future[Tuple[int, str]]]] = {}
         self._summarizing: set[int] = set()
         self._summary_failures = _BatchFailureTracker(_BACKGROUND_BATCH_RETRY_LIMIT)
         self._active_turns: dict[int, int] = {}
@@ -640,11 +658,16 @@ class ChatService(
         conversation = cfg.conversation
         generation = cfg.generation
         agent = cfg.conversation_agent
+        if not cfg.vision.chat_image_enabled or not (cfg.vision.planner_images or cfg.vision.replyer_images):
+            self._recent_images.clear()
         self._cfg = cfg
         self._bot_display_name = cfg.bot.name
         self._bot_names = (cfg.bot.name, *cfg.bot.aliases)
         self._jargon_protected_names = (cfg.bot.name, *cfg.bot.aliases, cfg.bot.user_nickname)
         self._summary_personality = cfg.personality.personality
+        if self.social:
+            self.social.bot_name = self._bot_display_name
+            self.social.language.persona = self._summary_personality
         self._working_memory_messages = conversation.working_memory_messages
         self._summarize_trigger_messages = conversation.summarize_trigger_messages
         self._summarize_batch_messages = conversation.summarize_batch_messages
@@ -932,8 +955,15 @@ class ChatService(
         self._wake.clear()
         self._poll_task = asyncio.create_task(self._poll_loop(), name='chat-poll')
 
+    def attach_social(self, management: Management) -> None:
+        """和管理面板共用当前进程的在线连接、待审申请及操作记录。"""
+        language = SocialLanguage(self._chat_provider, self._summary_personality)
+        self.social = SocialService(management, self._registry, self.memory, language, self._bot_display_name)
+
     async def shutdown(self) -> None:
         """停止聊天缓冲轮询、终止仍在执行的回复，并卸载插件。"""
+        if self.social:
+            await self.social.shutdown()
         await self._plugins.unload_all()
         self._stop.set()
         self._wake.set()
@@ -971,6 +1001,13 @@ class ChatService(
                 pending_task.cancel()
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
+
+        # 先等所有会话停止创建刷新任务，再回收后台印象请求，避免数据库关闭后继续写入。
+        pending_refreshes = tuple(self._impression_tasks.values())
+        for refresh in pending_refreshes:
+            refresh.cancel()
+        if pending_refreshes:
+            await asyncio.gather(*pending_refreshes, return_exceptions=True)
 
     async def _poll_loop(self) -> None:
         """在消息到达时处理缓冲区，并用固定间隔心跳兜底。"""
@@ -1110,19 +1147,10 @@ class ChatService(
         )
         # 观察必须后于落库：它要拿与落库行一致的 message_id。
         self._plugins.observe_inbound(stream_id, message_id, inbound)
-        image_task: asyncio.Task[str] | None = None
-        if inbound.image_sources or inbound.emoji_sources:
-            # 先以稳定占位符确认接收并返回；描述成功后后台回写同一行正文。
-            # 回合启动时再等待该任务，避免图片下载/VLM 拖住 HTTP 入站响应。
-            image_task = asyncio.create_task(self._describe_image_message(
-                stream_id,
-                message_id,
-                text,
-                inbound.image_sources,
-                inbound.emoji_sources,
-                inbound.emoji_sub_types,
-            ))
-            self._track_background_task(image_task)
+        # 委托已在源会话落库。命中后不再让普通回复管线臆测执行结果。
+        if self.social and self.social.accept(inbound, message_id):
+            return
+        image_task, links = self._start_image_work(inbound, message_id, text, accepted_at)
         video_task = self._plan_inbound_video(stream_id, message_id, text, inbound)
         buffered_message = _BufferedMessage(
             text=text,
@@ -1134,6 +1162,14 @@ class ChatService(
             previous_message_at=previous_message_at,
             accepted_at=accepted_at,
             image_description_task=image_task,
+            image_links=links,
+            quoted_ids=inbound.quoted_ids,
+            has_video=bool(inbound.video_sources),
+            has_forward=bool(inbound.forward_messages),
+            image_only=bool(
+                links and image_task is not None and inbound.authored_text == ''
+                and not inbound.video_sources and not inbound.forward_messages
+            ),
             poked_me=inbound.poked_me,
             pokes_in_window=inbound.pokes_in_window,
             replied_to_me=inbound.replied_to_me,
@@ -1160,8 +1196,36 @@ class ChatService(
         self._interrupt_for_new_content(buffered_message)
         self._wake.set()
 
+    def _start_image_work(
+        self, inbound: InboundMessage, message_id: int, text: str, now: int,
+    ) -> Tuple[asyncio.Task[str] | None, Tuple[ImageLink, ...]]:
+        """入站只绑定来源。下载一次，供当前回合预览和后台描述共同使用。"""
+        vision = self._cfg.vision
+        links: Tuple[ImageLink, ...] = ()
+        if (
+            vision.chat_image_enabled and (vision.planner_images or vision.replyer_images)
+            and self._split_replyer and self._agent_runs_live(inbound.context)
+            and self._image_describer is not None
+        ):
+            name = self._registry.prompt_sender(inbound.context.person.id, inbound.context.stream.id, message_id)
+            links = self._recent_images.bind(inbound, message_id, now, name)
+        if not inbound.image_sources and not inbound.emoji_sources:
+            return None, links
+        collector = PreviewCollector(
+            links[0].source, len(inbound.image_sources), len(inbound.emoji_sources),
+        ) if links else None
+        # 先以稳定占位符确认接收并返回；描述成功后后台回写同一行正文。
+        task = asyncio.create_task(self._describe_image_message(
+            inbound.context.stream.id, message_id, text, inbound.image_sources,
+            inbound.emoji_sources, inbound.emoji_sub_types, collector,
+        ))
+        if collector is not None:
+            task.add_done_callback(lambda _: collector.finish())
+        self._track_background_task(task)
+        return task, links
+
     def _track_background_task(self, task: asyncio.Task[str]) -> None:
-        """登记后台任务并静默消化无人等待时的异常。
+        """登记后台任务并记录异常，后台归档失败时也能查到原因。
 
         :param task: 已创建的后台图片描述任务。
         :return: 无返回值。
@@ -1172,10 +1236,9 @@ class ChatService(
         def _consume_exception(done: asyncio.Task[str]) -> None:
             if done.cancelled():
                 return
-            try:
-                done.exception()
-            except Exception:
-                pass
+            error = done.exception()
+            if error is not None:
+                logger.error('chat_media_task_failed', error=str(error), exc_info=error)
 
         task.add_done_callback(_consume_exception)
 
@@ -1187,6 +1250,7 @@ class ChatService(
         sources: tuple[str, ...],
         emoji_sources: tuple[str, ...],
         emoji_sub_types: tuple[int, ...],
+        collector: PreviewCollector | None = None,
     ) -> str:
         """在后台描述普通图片和表情包，并补齐落库正文及表情包库。
 
@@ -1202,13 +1266,14 @@ class ChatService(
         """
         if (not sources and not emoji_sources) or self._image_describer is None:
             return text
+        options = {'collector': collector} if collector is not None else {}
         image_task = (
-            asyncio.create_task(self._image_describer.describe_sources(sources))
+            asyncio.create_task(self._image_describer.describe_sources(sources, **options))
             if sources
             else None
         )
         emoji_task = (
-            asyncio.create_task(self._image_describer.describe_emoji_sources(emoji_sources))
+            asyncio.create_task(self._image_describer.describe_emoji_sources(emoji_sources, **options))
             if emoji_sources
             else None
         )
@@ -1416,7 +1481,7 @@ class ChatService(
         batch: list[_BufferedMessage],
         cancel_event: asyncio.Event | None = None,
     ) -> list[_BufferedMessage] | None:
-        """等待本批全部媒体任务与补看任务完成，并生成与库里正文一致的批次副本。
+        """等待本批所需的媒体与补看任务，生成当前水位的批次副本。
 
         除本批消息自带的图片与视频任务外，「喊她时顺带补看」的视频任务也在同一处
         等待：补看的正文属于更早的消息行，回合上下文从库里读取，必须先落库。
@@ -1433,12 +1498,27 @@ class ChatService(
         :raises Exception: 任一后台任务异常时重新抛出，由回合错误处理记录。
         副作用：可能起补看任务（其回写由任务完成）；本方法自身不回写数据库。
         """
-        pending = [
-            task
-            for message in batch
-            for task in (message.image_description_task, message.video_description_task)
-            if task is not None
-        ]
+        # 两段均看图时只等下载与压缩。单段看图、超出预览配额时仍等描述，
+        # 让另一段或未附图的消息有可读的记录；视频仍按原有水位等待。
+        vision = self._cfg.vision
+        links = [link for message in batch for link in message.image_links]
+        direct = (
+            self._split_replyer and vision.chat_image_enabled and vision.planner_images and vision.replyer_images
+            and sum(link.source.count for link in links) <= REPLYER_LIMIT
+        )
+        previews = [link.source.ready for link in links]
+        if previews:
+            if cancel_event is not None and not await self._await_unless_cancelled(previews, cancel_event):
+                return None
+            await asyncio.gather(*(asyncio.shield(task) for task in previews))
+            # 解码失败或下载缺失时，仍需等待归档路径给出可用的说明。
+            direct = direct and all(len(link.source.ready.result()) == link.source.count for link in links)
+        pending: List[asyncio.Future[Any]] = []
+        for message in batch:
+            if message.video_description_task is not None:
+                pending.append(message.video_description_task)
+            if message.image_description_task is not None and not (direct and message.image_links):
+                pending.append(message.image_description_task)
         caught_up_ids: set[int] = set()
         if batch:
             stream_id = batch[-1].context.stream.id
@@ -1463,7 +1543,7 @@ class ChatService(
                         self._video_catchup_tasks.setdefault(stream_id, [])[:0] = caught_up
                     return None
         if pending:
-            await asyncio.gather(*pending)
+            await asyncio.gather(*(asyncio.shield(task) for task in pending))
         return [
             replace(
                 message,
@@ -1473,7 +1553,7 @@ class ChatService(
         ]
 
     def _materialized_text(self, message: _BufferedMessage, caught_up: bool) -> str:
-        """取一条缓冲消息在媒体任务全部结束后的正文：以库里当前正文为准。
+        """取一条缓冲消息在物化时的正文。直接看图时，后台描述可能仍在生成。
 
         同一条消息的图片与视频任务按「以库里正文为底」回写，后结束的那次写就是
         最终正文，因此物化直接重读库行。消息落库后不会被删，读不到行属于记忆层
@@ -1648,7 +1728,7 @@ class ChatService(
                 self.settle_elapsed(context, now)
                 self.memory.sweep(now)
 
-                # 图片描述在后台已尽力提前完成；这里等待结果后再做门控与上下文构建。
+                # 只等本轮需要的媒体结果，再做门控与上下文构建。
                 # 等待只阻塞当前 stream 的回合任务，不阻塞其它 stream 的消息消费。
                 # 结果写入新变量；闭包内重新绑定 batch 会使其成为局部变量，
                 # 赋值前的首次读取会因此抛出 UnboundLocalError。
@@ -1717,14 +1797,16 @@ class ChatService(
                 elif batch_gate.result.disposition == 'drop':
                     await self._handle_live_drop(context, materialized_batch, turn, batch_gate)
                     return
-                # 会话印象要一次模型调用；与取消信号竞速，被打断时不必等它结束。
-                impression_task = asyncio.create_task(
-                    self._conversation_impression(context, now)
-                )
-                if not await self._await_unless_cancelled([impression_task], cancel_event):
-                    impression_task.cancel()
-                    return
-                impression = impression_task.result()
+                if scope == 'live' and self._split_replyer:
+                    # 会话印象只提供第二个检索词，首轮仍按当前消息及原始历史检索。
+                    impression = self._live_impression(context, now)
+                else:
+                    # 非拆分路径保持原有时序，与取消信号竞速。
+                    impression_task = asyncio.create_task(self._conversation_impression(context, now))
+                    if not await self._await_unless_cancelled([impression_task], cancel_event):
+                        impression_task.cancel()
+                        return
+                    impression = impression_task.result()
                 prepared_context = self._prepare_turn_context(
                     context,
                     trimmed,
@@ -1878,9 +1960,10 @@ class ChatService(
                 if not sink.interrupted:
                     await self._consume_events(parser.flush(), sink)
 
-                # 先保存已产生的助手正文，再判断是否中断，确保历史与已经展示的内容一致。
-                self._persist_reply(context, ''.join(sink.say_markup), sink.emoji_items, turn=turn)
-                sink.reply_persisted = True
+                # 桌面逐段展示，外部平台在整轮投递成功前没有可确认的助手消息。
+                if context.stream.platform == 'desktop':
+                    self._persist_reply(context, ''.join(sink.say_markup), sink.emoji_items, turn=turn)
+                    sink.reply_persisted = True
                 if sink.interrupted:
                     return
 
@@ -1924,6 +2007,8 @@ class ChatService(
                         voice_segments=sink.voice_segments,
                         cancel_event=sink.cancel_event,
                     )
+                    self._persist_reply(context, ''.join(sink.say_markup), sink.emoji_items, turn=turn)
+                    sink.reply_persisted = True
                 self._mark_stage(
                     context, REPLIED, f'{len(assistant_raw)} 字', turn_id=turn,
                 )
@@ -1949,14 +2034,14 @@ class ChatService(
                     # 被新消息打断：半截回复作废、不进历史，批次在 finally 里退回。
                     return
                 if exc.kind == 'aborted':
-                    # 用户主动中断不是模型故障，但已生成正文仍须进入历史。
-                    if sink is not None and not sink.reply_persisted:
+                    # 用户中断时只保留桌面上已经展示的正文。
+                    if sink is not None and not sink.reply_persisted and context.stream.platform == 'desktop':
                         self._persist_reply(context, ''.join(sink.say_markup), sink.emoji_items, turn=turn)
                     return
-                if sink is not None and not sink.reply_persisted:
+                if sink is not None and not sink.reply_persisted and context.stream.platform == 'desktop':
                     # 已确认接收的用户消息属于历史；失败时只保存已经产生的助手正文。
                     # 桌面沿用异常时保留半句的行为，但先经解析器收尾并通过护栏。
-                    if context.stream.platform == 'desktop' and sink.pending_say:
+                    if sink.pending_say:
                         await self._consume_events(parser.flush(), sink)
                     self._persist_reply(context, ''.join(sink.say_markup), sink.emoji_items, turn=turn)
                 hint = _HINTS.get(exc.kind, '')
@@ -1981,9 +2066,9 @@ class ChatService(
                         'hint': hint,
                     })
             except Exception as exc:
-                if sink is not None and not sink.reply_persisted:
+                if sink is not None and not sink.reply_persisted and context.stream.platform == 'desktop':
                     # 准备或投递失败不能删除已确认接收的用户消息。
-                    if context.stream.platform == 'desktop' and sink.pending_say:
+                    if sink.pending_say:
                         await self._consume_events(parser.flush(), sink)
                     self._persist_reply(context, ''.join(sink.say_markup), sink.emoji_items, turn=turn)
                 snapshot = dump_llm_request('chat', type(exc).__name__, str(exc), {
@@ -3410,71 +3495,46 @@ class ChatService(
         allow_wait: bool = False,
         control: _TurnControl | None = None,
     ) -> None:
-        """执行一个对话回合，正常路径只运行第一轮。
+        """首轮投递确认后，可再做一次决定。只在整个回合结束后结算一次后台任务。
 
-        多轮回合已经停用，一个回合至多产出一次可见产物。原因是模型生成期间到达的
-        新消息必须另开回合取得新快照；没有新消息时再问一次只会得到确定的收束
-        答复，不值得一次模型往返。第一轮完成后因此无条件收束。
-
-        ``MAX_TURN_ROUNDS`` 仅保留为防御上限，防止以后调整控制流时意外失控；当前
-        正常路径永远不会进入第二轮，也不会撞到上限。
-
-        第一轮的结果决定本回合副作用：
-        - ``declined``（silent）：Bot 结束本轮，退出循环；
-        - ``paused``（wait）：批次已退回缓冲等下文，退出循环；
-        - ``failed``：模型或协议失败，退出循环；
-        - ``acted``：已经产出可见产物，随后无条件收束。
-
-        :param batch: 本回合的原始消息批次。
-        :param allow_wait: 本回合是否还能等待；同一批只允许等一次。
-        :param control: 本回合的打断状态；为 ``None`` 时按未重来过、不可打断处理。
-        副作用：至多一次模型往返与一次可见产物投递；回合结束后结算后台副作用。
+        新输入始终使用新快照；首轮已经说过的话不可回滚或再次退回缓冲。
+        每次表达使用独立的分段、语音和表情容器，防止补充时重发首轮气泡。
         """
-        # 回合级副作用只在整个循环收束后结算一次。人格结算、摘要触发、场景观察
-        # 都按整个回合记账，逐轮各记一遍会使多轮回合重复推进人格。
-        acted = False
-        exhausted = True
-        for round_index in range(MAX_TURN_ROUNDS):
+        feedback = None
+        exchange = TurnExchange()
+        first_sink = sink
+        for index in range(MAX_TURN_ROUNDS):
             if cancel_event.is_set():
-                exhausted = False
                 break
-            if round_index > 0:
-                # 第一轮之后无条件收束：新消息由下一次 _tick 取新快照；没有新消息
-                # 则不为一句必然的「我说完了」再付一次模型往返。
-                exhausted = False
+            if index:
+                if feedback is None or self.memory.has_user_messages_after(context.stream.id, batch[-1].message_id):
+                    break
+                sink = _TurnSink(
+                    context=context, cancel_event=cancel_event, turn=turn,
+                    now=current_time(), source_text=first_sink.source_text,
+                )
+                render_params = {}
+            try:
+                result = await self._run_conversation_round(
+                    context, batch, trimmed, turn, cancel_event, sink, prepared, batch_gate,
+                    sender, render_params, allow_wait=allow_wait and index == 0,
+                    control=control, feedback=feedback, exchange=exchange,
+                )
+            except Exception:
+                # 首次发言已经生效，后续调用异常仍须完成它的结算，再由外层报告异常。
+                if index:
+                    self._finish_acted_turn(context, first_sink, turn)
+                raise
+            if not index and result.reason != 'acted':
+                return
+            feedback = result.feedback
+            if feedback is None:
                 break
-            result = await self._run_conversation_round(
-                context,
-                batch,
-                trimmed,
-                turn,
-                cancel_event,
-                sink,
-                prepared,
-                batch_gate,
-                sender,
-                render_params,
-                allow_wait=allow_wait and round_index == 0,
-                control=control,
-            )
-            acted = acted or result.reason == 'acted'
-            if result.reason != 'acted':
-                exhausted = False
-                break
-        if exhausted:
-            logger.warning(
-                'conversation_turn_rounds_exhausted',
-                turnId=turn,
-                streamId=context.stream.id,
-                maxRounds=MAX_TURN_ROUNDS,
-            )
-            self._mark_stage(
-                context, GATED,
-                f'连续 {MAX_TURN_ROUNDS} 轮没有收束，本回合强制结束',
-                turn_id=turn,
-            )
-        if not acted:
-            return
+        if not cancel_event.is_set() or first_sink.reply_persisted:
+            self._finish_acted_turn(context, first_sink, turn)
+
+    def _finish_acted_turn(self, context: ConversationContext, sink: _TurnSink, turn: int) -> None:
+        """只为首轮实际回应对象结算本回合人格，摘要、抽取与场景观察各触发一次。"""
         # 本回合确实产出过可见产物，才对实际回应的人结算这一次。
         try:
             self.persona.apply_turn(
@@ -3544,6 +3604,8 @@ class ChatService(
         render_params: dict[str, dict[str, str]],
         allow_wait: bool = False,
         control: _TurnControl | None = None,
+        feedback: _ReplyFeedback | None = None,
+        exchange: TurnExchange | None = None,
     ) -> _RoundResult:
         """执行一轮 Conversation Agent 调用并处理其结果。
 
@@ -3555,22 +3617,36 @@ class ChatService(
         :param allow_wait: 本批是否还能选择「先等等」；已经等过一次时为假。
         :param control: 本回合的打断状态；为 ``None`` 时按未重来过、不可打断处理。
             重来次数达到 ``conversation_agent.max_reply_restarts`` 后照常投递。
-        :return: 本轮的收束原因，由 ``_run_conversation_turn`` 据此结算回合。
+        :param feedback: 仅复核时传入已确认的发言。
+        :param exchange: 在本轮各次决策间共享查询记录，取消后随整个回合释放。
+        :return: 本轮的收束原因与可能需要复核的发言。
         """
+        if exchange is None:
+            exchange = TurnExchange()
+        exchange.reviewing = feedback is not None
+        budget = exchange.review_budget(self._cognitive_rounds) if exchange.reviewing else self._cognitive_rounds
         frame = self._agent_frame(
             context,
             batch,
             turn,
-            batch_gate.result.disposition,
-            cognitive_rounds=self._cognitive_rounds,
+            batch_gate.result.disposition if feedback is None else 'deliberate',
+            cognitive_rounds=budget,
             allow_wait=allow_wait,
         )
+        confirm = self._split_replyer and context.stream.platform == 'qq' and (
+            self._cfg.conversation_agent.review_after_reply or feedback is not None
+        )
+        if feedback is not None:
+            # 已履行强制回复。只开放原预算内的一次本地查证，不重开外部工具或等待动作。
+            checks = (frame.available_actions & COGNITIVE_ACTIONS) - exchange.searches.closed
+            frame = replace(frame, snapshot_id=f'turn-{turn}-review',
+                            available_actions=checks | frozenset({'silent', 'reply'}))
         # 仅在私聊问题与已核验的群聊引文对应时收起历史查询。先收窄帧再组合提示词，
         # 使工具声明、XML 可用动作与实际校验一致。合并多条提问时保留搜索能力。
         if (context.stream.kind == 'direct' and len(batch) == 1 and prepared.group_reply_context
                 and has_group_quote(prepared.query, batch[0].shared_group_history)):
             frame = frame.with_available_actions(frame.available_actions - {'recall', 'inspect'})
-        matches = self._plan_regex_targets(batch, batch_gate)
+        matches = self._plan_regex_targets(batch, batch_gate) if feedback is None else {}
         priority_ids = tuple(mid for mid, match in matches.items() if match.mode == 'priority')
         forced = [msg for msg in batch if msg.message_id in matches and matches[msg.message_id].mode == 'force']
         protocol_batch = batch
@@ -3583,7 +3659,14 @@ class ChatService(
                 selectable_message_ids=tuple(msg.message_id for msg in forced),
             )
         gate_inputs = self._agent_gate_inputs(frame, batch_gate)
-        protocol_text = self._render_agent_protocol(frame, protocol_batch, context, priority_ids)
+        protocol_text = self._render_agent_protocol(frame, protocol_batch, context, priority_ids, budget=budget)
+        capabilities = ReplyContext(
+            review=confirm,
+            video=self._cfg.vision.chat_video_enabled and self._video_describer is not None
+                  and self._video_describer.can_describe_videos(),
+            voice=self._voice_available(context),
+            can_search=bool(frame.available_actions & COGNITIVE_ACTIONS),
+        )
         if self._split_replyer:
             # 拆分后决策这一次不做表达增强：向量排序与表达样本挑选都只影响
             # 「话怎么说」，而这一次调用不写正文。挪到回复生成那一侧还顺带
@@ -3608,6 +3691,28 @@ class ChatService(
             rendered,
             protocol_text=protocol_text,
         )
+        if feedback is not None:
+            feedback.append_to(messages, planner=True)
+            if frame.available_actions & COGNITIVE_ACTIONS:
+                messages[0]['content'] += (
+                    '仅当已有发言涉及具体疑点且现有资料不足时，可以再查证一次。'
+                    '不用为普通闲聊检索。仅在结果确实影响回答时补充。'
+                )
+        # 固定在这次决策的水位。观测只记录引用编号，不把图片载荷写入事件库。
+        vision = self._cfg.vision
+        visual = self._split_replyer and vision.chat_image_enabled
+        planner_links: List[ImageLink] = []
+        if visual and vision.planner_images:
+            # 群聊刷图时，点名和回复她的消息优先占用名额，同优先级从新到旧。
+            ordered = sorted(
+                reversed(protocol_batch),
+                key=lambda item: item.mentioned_me or item.name_mentioned or item.replied_to_me,
+                reverse=True,
+            )
+            planner_links = [link for item in ordered for link in item.image_links]
+        planner_images = select_images(planner_links, reply=False)
+        if self._split_replyer:
+            capabilities.describe(messages, images=len(planner_images), planner=True)
         self._mark_stage(context, GENERATING, turn_id=turn)
         metadata = prompt_metadata(
             'chat.conversation',
@@ -3617,13 +3722,17 @@ class ChatService(
             'llm_request',
             turnId=turn,
             messages=messages,
+            imageCount=len(planner_images),
+            imageMessageIds=sorted({link.source.message_id for _, group in planner_images.values() for link in group}),
             temperature=self._planner_temperature if self._split_replyer else self._chat_temperature,
             maxTokens=self._planner_max_tokens if self._split_replyer else self._chat_max_tokens,
             renderParams=render_params,
             **metadata,
         )
+        messages = attach_images(messages, planner_images, reply=False)
         bind_render_params(render_params)
         assistant_raw: list[str] = []
+        prior_materials: List[Tuple[str, str, str]] = []
 
         async def replyer_messages(
             head: DecisionHead, materials: Sequence[Tuple[str, str, str]],
@@ -3640,8 +3749,13 @@ class ChatService(
             :return: 回复生成那一次调用的完整消息序列。
             副作用：一次向量检索与一次表达选择模型调用。
             """
-            if control is not None:
+            if control is not None and feedback is None:
                 control.phase = 'replying'
+            if feedback is None:
+                prior_materials.extend(materials)
+            elif feedback.targets == head.target_message_ids:
+                # 资料只沿原目标传递，切到另一位群友时不可带上上一人的工具结果。
+                materials = feedback.materials
             # 发言动作头已通过校验，mind 必然非空。
             assert head.mind is not None
             replyer_protocol = render_replyer_protocol(
@@ -3672,10 +3786,31 @@ class ChatService(
                 replyer_context,
                 protocol_text=replyer_protocol,
             )
+            if feedback is not None:
+                feedback.append_to(messages, planner=False)
+            source_notes = reply_source_notes(protocol_batch, head.target_message_ids)
+            if source_notes:
+                messages.insert(-1, {'role': 'user', 'content': '\n\n【本轮消息来源】\n' + source_notes})
+            # 只沿已校验的目标和引用交接。其他群友的图片即使更新，也不能替换目标。
+            reply_links = self._reply_image_links(protocol_batch, head.target_message_ids) if (
+                visual and vision.replyer_images
+            ) else []
+            reply_images = select_images(reply_links, reply=True)
+            capabilities.describe(messages, images=len(reply_images), planner=False)
+            # 只以实际用户消息、当前目标的工具材料和授权检索结果为引文依据。
+            target = responded_message[1] if responded_message is not None else prepared.query
+            evidence = '\n'.join([
+                *(item.text for item in protocol_batch),
+                *(observation for _, _, observation in materials),
+                *(value for name, _, value in exchange.observations if name in COGNITIVE_ACTIONS),
+            ])
+            exchange.check_draft = lambda text: check_draft(text, target=target, evidence=evidence)
             trace.emit(
                 'llm_request',
                 turnId=turn,
                 messages=messages,
+                imageCount=len(reply_images),
+                imageMessageIds=sorted({link.source.message_id for _, group in reply_images.values() for link in group}),
                 temperature=self._replyer_temperature,
                 maxTokens=self._replyer_max_tokens,
                 renderParams=render_params,
@@ -3686,12 +3821,15 @@ class ChatService(
                 ),
             )
             bind_render_params(render_params)
-            return messages
+            return attach_images(messages, reply_images, reply=True)
 
         # 非拆分模式的事件流早于最终目标，混合批次先暂存关系副作用，避免给错人。
         pending_relationship: List[ParseEvent] = []
 
         async def on_events(events: Iterable[ParseEvent]) -> None:
+            if feedback is not None:
+                # 补话不重复改变本轮好感度或登记约定；被新输入截断时也没有副作用。
+                events = [event for event in events if not isinstance(event, (MoodEvent, PromiseEvent))]
             if not self._split_replyer and len(prepared.batch_person_ids) > 1:
                 visible: List[ParseEvent] = []
                 for event in events:
@@ -3738,12 +3876,12 @@ class ChatService(
             self._cognitive_scope(
                 frame, context.stream.id, context.stream.kind, context.person.kind,
             )
-            if self._cognitive_rounds > 0
+            if budget > 0 and frame.available_actions & COGNITIVE_ACTIONS
             else None
         )
         if control is None:
             control = _TurnControl(batch=list(batch), restarts_used=0)
-        control.phase = 'planning'
+        control.phase = 'planning' if feedback is None else 'reviewing'
         try:
             outcome = await self._conversation_agent.run(
                 frame,
@@ -3755,7 +3893,8 @@ class ChatService(
                 provider_name=getattr(self._chat_provider, 'provider', ''),
                 model_name=getattr(self._chat_provider, 'model', ''),
                 cognitive_scope=cognitive_scope,
-                cognitive_rounds=self._cognitive_rounds,
+                cognitive_rounds=budget,
+                exchange=exchange,
                 tool_context=(
                     ToolContext(
                         stream_id=context.stream.id,
@@ -3778,9 +3917,15 @@ class ChatService(
             )
         except LlmError as exc:
             # 被新消息打断：这一轮不产出任何东西，批次由回合收尾处退回。
-            if exc.kind == 'aborted' and control.interrupted:
+            if exc.kind == 'aborted' and (control.interrupted or feedback is not None and cancel_event.is_set()):
                 return _RoundResult('paused')
             raise
+        if feedback is not None:
+            if cancel_event.is_set() or self.memory.has_user_messages_after(context.stream.id, frame.message_watermark):
+                self._mark_stage(context, REPLIED, '已收到新消息，结束补充', turn_id=turn)
+                return _RoundResult('paused')
+            trace.emit('reply_review', turnId=turn, streamId=context.stream.id,
+                       action=outcome.decision.action if outcome.decision is not None else outcome.event_status)
         # 动作已定：之后到的新消息不再中止本回合，由投递前复核或下一回合接住。
         control.interruptible = False
         # 取消信号与模型收尾同时发生时调用会正常返回；本回合已判为打断，不再往下
@@ -3806,6 +3951,10 @@ class ChatService(
         senders = {message.message_id: message.context.person.id for message in batch}
         if outcome.event_status == 'silent_by_choice':
             assert outcome.decision is not None
+            if feedback is not None:
+                # 说完收住仍是已回应，保留跟进窗口及首轮最终状态。
+                self._mark_stage(context, REPLIED, '已确认发言，无需补充', turn_id=turn)
+                return _RoundResult('declined')
             if context.stream.kind == 'group':
                 # Bot 看过这一轮并决定不接，自然回应窗口就此关闭；后续普通群消息
                 # 重新回到攒批判断，直到真信号或 Bot 自己再次开口把窗口打开。
@@ -3875,13 +4024,16 @@ class ChatService(
             sink.say_texts, sink.say_voices, self._cfg.typing, group=context.stream.kind == 'group',
         )
         if not sink.segments and not sink.emoji_items:
-            await self._finish_empty_reply(context, turn)
+            if feedback is None:
+                await self._finish_empty_reply(context, turn)
+            else:
+                self._mark_stage(context, REPLIED, '没有新的可发送内容', turn_id=turn)
             return _RoundResult('declined')
         # 投递前复核：回复是按回合开始时的批次写的，生成期间有人补了一句话或发来图片、
         # 视频，已写好的回复可能与后来说的矛盾（例如回复里说对方「光喊不说话」，而对方
         # 已经补了一句）。此时本回合回复不投递，批次由回合收尾处退回、与补发内容合并；
         # 重来次数有上限。按场面取批时认群里任何人，否则只认本批发送者。
-        if control.restarts_used < self._cfg.conversation_agent.max_reply_restarts:
+        if feedback is None and control.restarts_used < self._cfg.conversation_agent.max_reply_restarts:
             follow_up_person = self._new_content_meanwhile(
                 context, sink, self._batches_by_scene(context),
             )
@@ -3898,9 +4050,6 @@ class ChatService(
             )
             + _emoji_history_markup(sink.emoji_items)
         )
-        response_id = self._record_assistant_reply(context, turn, visible_markup)
-        # 发送异常会回到公用异常处理，须和旧管线共享写入状态，避免同一台词二次落库。
-        sink.reply_persisted = response_id is not None
         render_turn(
             turn,
             sender['senderLabel'],
@@ -3916,11 +4065,15 @@ class ChatService(
             model_name=getattr(self._chat_provider, 'model', ''),
         )
         if context.stream.platform == 'desktop':
+            response_id = self._record_assistant_reply(context, turn, visible_markup)
+            sink.reply_persisted = response_id is not None
             self._mark_stage(context, DISPATCHING, turn_id=turn)
             await self._emit(context.stream.id, 'chat.done', {'turnId': turn, 'kind': 'done'})
         else:
+            total = len(sink.segments) + len(sink.emoji_items)
+            control.phase = 'dispatching'
             try:
-                await self._dispatch_outbound(
+                sent = await self._dispatch_outbound(
                     context,
                     turn,
                     sink.segments,
@@ -3928,6 +4081,8 @@ class ChatService(
                     self._quote_target(context, outcome.decision.target_message_ids),
                     voice_segments=sink.voice_segments,
                     cancel_event=sink.cancel_event,
+                    confirm=confirm,
+                    watermark=frame.message_watermark if feedback is not None else None,
                 )
             except Exception as exc:
                 # 投递失败与决策分离：追加一条 delivery_failed 行动事件再上抛。
@@ -3945,8 +4100,22 @@ class ChatService(
                 )
                 trace.emit('action_decision', **delivery_event.to_dict())
                 raise
+            if confirm:
+                if not sent:
+                    return _RoundResult('paused')
+                # 只记实际气泡。断句会删句号、合并文字，部分成功时也可能只发出前半句。
+                sink.emoji_items = sink.emoji_items[:max(0, sent - len(sink.segments))]
+                sink.segments = sink.segments[:sent]
+                sink.voice_segments = sink.voice_segments[:sent]
+                visible_markup = ''.join(
+                    ('<say delivery="voice">' if voice else '<say>') + text + '</say>'
+                    for text, voice in zip(sink.segments, sink.voice_segments, strict=True)
+                ) + _emoji_history_markup(sink.emoji_items)
+            # 模型输出只是一份候选。收到平台回执后，后续回合才能把它当成已说过的话。
+            response_id = self._record_assistant_reply(context, turn, visible_markup)
+            sink.reply_persisted = response_id is not None
         if response_id is not None:
-            # 助手消息在派发前已落库。只有成功走完投递且有可见台词才建立跨会话关联。
+            # 只有成功走完投递且有可见台词才建立跨会话关联。
             if outcome.decision.action == 'reply' and sink.segments:
                 record_group_reply(
                     self._db, context, outcome.decision.target_message_ids, response_id, current_time(),
@@ -3961,9 +4130,25 @@ class ChatService(
         # （speak 时为全场）放行，见 _settle_effective_action。
         self._follow_up_declined.discard(context.stream.id)
         self._settle_effective_action(
-            context, turn, outcome, senders, last_text=sink.say_texts[-1] if sink.say_texts else '',
+            context, turn, outcome, senders, last_text=sink.segments[-1] if sink.segments else '',
             bubble_count=len(sink.segments) + len(sink.emoji_items),
+            response_id=response_id,
         )
+        if not confirm:
+            return _RoundResult('acted')
+        if sent < total:
+            self._mark_stage(context, FAILED, f'仅确认 {sent}/{total} 条气泡，不自动重发', turn_id=turn)
+        elif feedback is None and response_id is not None:
+            assert outcome.decision.mind is not None
+            bubbles = [
+                ('语音台词' if voice else '文字') + '：' + json.dumps(text, ensure_ascii=False)
+                for text, voice in zip(sink.segments, sink.voice_segments, strict=True)
+            ]
+            bubbles.extend(f'表情包：{emotion}' for emotion, _, _ in sink.emoji_items)
+            return _RoundResult('acted', _ReplyFeedback(
+                targets=outcome.decision.target_message_ids, mind=outcome.decision.mind,
+                visible='\n'.join(bubbles), materials=tuple(prior_materials),
+            ))
         return _RoundResult('acted')
 
     def _hold_batch_for_wait(
@@ -4048,6 +4233,27 @@ class ChatService(
         return batch[-1]
 
     @staticmethod
+    def _reply_image_links(batch: Sequence[_BufferedMessage], targets: Sequence[int]) -> List[ImageLink]:
+        """优先使用目标自带或明确引用的图片，再处理文字与纯图分两条发送的情况。"""
+        links: List[ImageLink] = []
+        for index, item in enumerate(batch):
+            if item.message_id not in targets:
+                continue
+            links.extend(item.image_links)
+            if item.image_links or item.quoted_ids:
+                continue
+            # 只允许同批紧邻、同人、短时间内的纯图。两侧都有图时不猜。
+            adjacent = [
+                other for other in batch[max(0, index - 1):index + 2]
+                if other.image_only and not other.quoted_ids
+                and other.context.person.id == item.context.person.id
+                and abs(other.accepted_at - item.accepted_at) <= 10_000
+            ]
+            if len(adjacent) == 1:
+                links.append(ImageLink(item.message_id, adjacent[0].image_links[0].source, '同批同一发送者附图'))
+        return links
+
+    @staticmethod
     async def _await_unless_cancelled(
         tasks: Sequence[asyncio.Future[Any]],
         cancel_event: asyncio.Event,
@@ -4102,6 +4308,10 @@ class ChatService(
         if inflight is None or inflight.control is None or inflight.task.done():
             return
         control = inflight.control
+        if control.phase == 'reviewing':
+            # 首次发言已确认，只取消补充，不把原批次退回缓冲。
+            inflight.cancel_event.set()
+            return
         if (
             not control.interruptible
             or control.interrupted
@@ -4523,6 +4733,7 @@ class ChatService(
         senders: Mapping[int, int],
         last_text: str = '',
         bubble_count: int = 1,
+        response_id: int | None = None,
     ) -> None:
         """终局动作真正生效后，写心理活动并更新「最近回应过的人」。
 
@@ -4534,12 +4745,13 @@ class ChatService(
         :param senders: 本回合可选消息 ID 到发送者人物 ID 的映射。
         :param last_text: 实际回复的末段正文，非发言动作留空。
         :param bubble_count: 成功提交给平台的气泡数。
+        :param response_id: 已显示或已投递的助手消息编号，未发言时为空。
         :raises KeyError: 目标消息不在 ``senders`` 内。
         副作用：写 meta 表的心理活动记录，更新进程内回应对象。
         """
         decision = outcome.decision
         assert decision is not None
-        self._record_mind(context, turn, outcome, senders)
+        self._record_mind(context, turn, outcome, senders, response_id)
         if decision.action in ('silent', 'wait'):
             return
         self._note_recent_partners(
