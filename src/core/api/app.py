@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 
@@ -15,9 +16,11 @@ from .model_config import router as model_config_router
 from .settings_config import router as settings_config_router
 from .tools_config import router as tools_config_router
 from .plugin_market import router as plugin_market_router
+from .qq import management_error, router as qq_router
 from .ws import router as ws_router
 
 from src.core.services.host.lifecycle import lifecycle
+from src.core.services.qq.service import ManagementError
 from src.core.webui.app import mount_webui
 
 
@@ -39,7 +42,7 @@ async def _lifespan(app: FastAPI):
     await lifecycle.stop_all()
 
 
-def create_app() -> FastAPI:
+def create_app(data_dir: Path | None = None) -> FastAPI:
     """创建配置完成的 FastAPI 应用。
 
     :return: 已挂载 HTTP、WebSocket 和 WebUI 路由的 `FastAPI` 实例。
@@ -52,6 +55,10 @@ def create_app() -> FastAPI:
         redoc_url=None,
         lifespan=_lifespan,
     )
+    app.state.qq_directory = data_dir
+    app.state.qq_management = None
+    app.add_exception_handler(ManagementError, management_error)
+    app.include_router(qq_router)
     app.include_router(ws_router)
     app.include_router(http_router)
     app.include_router(model_config_router)

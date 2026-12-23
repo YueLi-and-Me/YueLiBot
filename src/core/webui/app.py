@@ -75,6 +75,11 @@ def mount_webui(app: FastAPI) -> None:
                 raise HTTPException(status_code=404, detail='页面不存在')
             return FileResponse(index_path, headers={'Cache-Control': 'no-store'})
 
+        @app.get('/qq', include_in_schema=False)
+        async def qq_management_page() -> FileResponse:
+            """支持从管理面板直接打开 QQ 管理。"""
+            return FileResponse(index_path, headers={'Cache-Control': 'no-store'})
+
         @app.get('/persons', include_in_schema=False)
         async def person_list_page() -> FileResponse:
             """返回人物列表页共用的 SPA 入口文件。

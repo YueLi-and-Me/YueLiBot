@@ -7,7 +7,7 @@ stream / person / identity 的唯一读写入口。
 
 from __future__ import annotations
 
-from typing import List
+from typing import Dict, List, Set
 
 import re
 import sqlite3
@@ -158,6 +158,24 @@ class StreamRegistry:
             IdentityRef(platform=row[0], external_id=row[1], display_name=row[2])
             for row in rows
         ]
+
+    def qq_contact_names(self, groups: Set[str]) -> Dict[str, Set[str]]:
+        """批量读取已登记的 QQ 昵称及允许的群名片。调用方仍需与在线好友列表取交集。"""
+        names: Dict[str, Set[str]] = {}
+        rows = self._db.execute("""
+            SELECT i.external_id, i.display_name, s.external_id, gm.group_card
+            FROM identities AS i
+            LEFT JOIN group_memberships AS gm ON gm.person_id = i.person_id
+            LEFT JOIN streams AS s ON s.id = gm.stream_id AND s.platform = 'qq'
+            WHERE i.platform = 'qq'
+        """)
+        for uid, nickname, group, card in rows:
+            aliases = names.setdefault(uid, set())
+            if nickname:
+                aliases.add(nickname.strip().casefold())
+            if group in groups and card:
+                aliases.add(card.strip().casefold())
+        return names
 
     def group_memberships(self, person_id: int) -> List[GroupMembershipRef]:
         """列出人物在各群聊 stream 中的当前群名片。
