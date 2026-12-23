@@ -1,6 +1,7 @@
 """免费额度耗尽必须立即上报，不能在重试等待中被首字超时覆盖。"""
 
 from typing import Any, Dict, List
+
 import json
 
 import httpx
@@ -114,3 +115,51 @@ async def test_router_preserves_free_quota_failure_before_deadline(
     assert len(attempts) == 1
     assert attempts[0]['error_kind'] == 'billing'
     assert 'AllocationQuota.FreeTierOnly' in attempts[0]['message']
+
+
+@pytest.mark.parametrize('api_format', ['openai', 'responses'])
+@pytest.mark.parametrize('sse', [False, True])
+async def test_insufficient_account_skips_other_families_without_retry(
+    monkeypatch: pytest.MonkeyPatch, api_format: str, sse: bool,
+) -> None:
+    """同一账户的多个模型只尝试一次，跨厂商同名模型仍然有机会成功。"""
+    requested: List[str] = []
+    attempts: List[Dict[str, Any]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.host)
+        if request.url.host == 'main.example':
+            error = {'error': {'code': 'insufficient_user_quota', 'message': '用户额度不足'}}
+            if sse:
+                return httpx.Response(200, text='data: ' + json.dumps(error) + '\n\n')
+            return httpx.Response(403, json=error)
+        delta = {'choices': [{'delta': {'content': '已切换'}}]}
+        return httpx.Response(200, text='data: ' + json.dumps(delta) + '\n\ndata: [DONE]\n\n')
+
+    _install_transport(monkeypatch, respond)
+    monkeypatch.setattr(router_module, 'record_attempt', lambda **kwargs: attempts.append(kwargs))
+    candidates = [ModelCandidate(
+        name=f'{provider}-{model}', provider=provider, kind='openai', identifier=model,
+        api_format=api_format if provider == 'main' else 'openai',
+        base_url=f'https://{provider}.example/v1', api_key='',
+        max_retries=2, retry_interval_ms=10_000,
+    ) for provider, model in (('main', 'alpha'), ('main', 'beta'), ('other', 'beta'))]
+    router = ModelRouter('replyer', candidates, first_token_timeout_ms=200)
+    assert [chunk async for chunk in router.stream([])] == [{'text': '已切换'}]
+    assert requested == ['main.example', 'other.example']
+    assert [attempt['error_kind'] for attempt in attempts] == ['billing']
+    assert router.order()[0].provider == 'other'
+
+
+async def test_non_stream_account_failure_is_distinct_from_model_free_tier() -> None:
+    candidates = [ModelCandidate(
+        name=name, provider=provider, kind='openai', identifier=name,
+        base_url=f'https://{provider}.example/v1', api_key='',
+    ) for name, provider in (('alpha', 'main'), ('beta', 'main'), ('gamma', 'other'))]
+    for code, expected in [('insufficient_user_quota', 'gamma'), ('AllocationQuota.FreeTierOnly', 'beta')]:
+        async def call(candidate: ModelCandidate) -> str:
+            if candidate.name == 'alpha':
+                raise LlmError('billing', '余额不足', code=code)
+            return candidate.name
+
+        assert await ModelRouter('embedding', candidates).run(call) == expected

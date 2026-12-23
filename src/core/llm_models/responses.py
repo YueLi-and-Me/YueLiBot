@@ -4,7 +4,8 @@
 每次请求持有独立解析器，工具调用只在终止事件后一次性交付。
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Set
+
 import json
 
 from .openai import LlmError, _classify_code, _extract_status_error
@@ -52,8 +53,20 @@ def build_body(
     if conflict:
         raise LlmError('model', f'Responses extra_body {conflict}')
     inputs = []
+    pending: Set[str] = set()
     for message in messages:
-        content = message['content']
+        role = message['role']
+        if role == 'tool':
+            call_id = message['tool_call_id']
+            if call_id not in pending:
+                raise ValueError('工具结果缺少匹配的调用或重复提交')
+            pending.remove(call_id)
+            inputs.append({'type': 'function_call_output', 'call_id': call_id, 'output': message['content']})
+            continue
+        if pending:
+            raise ValueError('工具调用与结果之间不能插入其他消息')
+        calls = message.get('tool_calls')
+        content = message.get('content') if calls else message['content']
         if isinstance(content, list):
             converted = []
             for block in content:
@@ -75,7 +88,23 @@ def build_body(
                 else:
                     raise ValueError(f'Responses 不支持的内容块：{kind}')
             content = converted
-        inputs.append({'role': message['role'], 'content': content})
+        if content or not calls:
+            inputs.append({'role': role, 'content': content})
+        if calls:
+            if role != 'assistant':
+                raise ValueError('只有助手消息可以携带工具调用')
+            for call in calls:
+                call_id = call['id']
+                if not call_id or call_id in pending or call['type'] != 'function':
+                    raise ValueError('工具调用缺少唯一编号或类型不受支持')
+                pending.add(call_id)
+                function = call['function']
+                inputs.append({
+                    'type': 'function_call', 'call_id': call_id,
+                    'name': function['name'], 'arguments': function['arguments'],
+                })
+    if pending:
+        raise ValueError('工具调用缺少对应结果')
     # Responses 缺省在服务端保存请求与回复以支持会话续接；为避免群聊与私聊原文
     # 留存在厂商侧，显式设置 store=false。
     body = {'model': model, 'input': inputs, 'stream': True, 'store': False, 'temperature': temperature}
@@ -123,7 +152,41 @@ class ResponsesParser:
         self.terminated = False
         self.has_text = False
         self.usage: Any = None
-        self._calls: List[Dict[str, str]] = []
+        self._calls: Dict[str, Dict[str, str]] = {}
+        self._text_parts: List[str] = []
+        self._finished_messages: List[Dict] = []
+        self.final_text = ''
+
+    def _collect_call(self, item: Dict) -> None:
+        """同一调用可同时出现在条目完成事件和整轮结果中，按调用编号只交付一次。"""
+        if not all(isinstance(item.get(key), str) for key in ('call_id', 'name', 'arguments')):
+            raise LlmError('format', 'Responses 工具调用缺少编号、名称或参数文本')
+        call_id = item['call_id']
+        call = {'id': call_id, 'name': item['name'], 'arguments': item['arguments']}
+        if not call_id or self._calls.setdefault(call_id, call) != call:
+            raise LlmError('format', 'Responses 工具调用编号为空或同一编号内容不一致')
+
+    def _complete_output(self, output: List[Dict]) -> None:
+        """部分兼容端点只返回终态快照。只补齐未流出的后缀，绝不重放已消费的正文。"""
+        messages = []
+        for item in output:
+            if item['type'] == 'function_call':
+                self._collect_call(item)
+            elif item['type'] == 'message':
+                messages.append(item)
+        if not messages:
+            messages = self._finished_messages
+        if not messages:
+            return
+        parts = [part for item in messages for part in item['content']]
+        if any(part['type'] == 'refusal' for part in parts):
+            raise LlmError('blocked', '模型拒绝请求')
+        full = ''.join(part['text'] for part in parts if part['type'] == 'output_text')
+        streamed = ''.join(self._text_parts)
+        if not full.startswith(streamed):
+            raise LlmError('format', 'Responses 终态正文与已接收增量不一致')
+        self.final_text = full[len(streamed):]
+        self.has_text = bool(full)
 
     def parse(self, line: str) -> Dict | str | None:
         """解析 data 行；拒绝、错误及无正文截断抛出分类明确的 LlmError。
@@ -147,24 +210,30 @@ class ResponsesParser:
         kind = event.get('type')
         # 部分错误以不含 type 的 {code, message} data 行返回；仅按事件名分派会丢失
         # 拒绝原因，并在流结束时误判为断流。
-        if kind in ('response.failed', 'error') or (kind is None and ('code' in event or 'message' in event)):
+        if kind in ('response.failed', 'error') or (
+            kind is None and ('code' in event or 'message' in event or isinstance(event.get('error'), dict))
+        ):
             self.terminated = True
             source = event['response'] if kind == 'response.failed' else event
             if kind == 'response.failed':
                 # 失败事件同样可能带着已结算的用量，先记下，由 provider 随异常交给路由层。
                 self.usage = source.get('usage') if isinstance(source, dict) else None
             code, message = _extract_status_error(source)
-            raise LlmError(classify_error(code, message), f'模型返回错误：{code} {message}')
+            raise LlmError(classify_error(code, message), f'模型返回错误：{code} {message}', code=code)
         if kind == 'response.output_text.delta':
+            self._text_parts.append(event['delta'])
             self.has_text = self.has_text or bool(event['delta'])
             return {'text': event['delta']}
         if kind in ('response.reasoning_text.delta', 'response.reasoning_summary_text.delta'):
             return {'reasoning': event['delta']}
-        if kind == 'response.output_item.done' and event['item']['type'] == 'function_call':
+        if kind == 'response.output_item.done':
             item = event['item']
             # item.id 为条目编号，item.call_id 为调用编号，工具结果按调用编号对应；
             # 因此在条目完整到达时读取 call_id，不拼接参数增量。
-            self._calls.append({'id': item['call_id'], 'name': item['name'], 'arguments': item['arguments']})
+            if item['type'] == 'function_call':
+                self._collect_call(item)
+            elif item['type'] == 'message':
+                self._finished_messages.append(item)
         if kind == 'response.refusal.delta':
             raise LlmError('blocked', f"模型拒绝请求：{event.get('delta', '')}")
         if kind in ('response.completed', 'response.incomplete'):
@@ -172,6 +241,8 @@ class ResponsesParser:
             # 完成事件本身不要求带 response 对象，缺了只当作没返回用量，不让解析失败。
             response = event.get('response')
             self.usage = response.get('usage') if isinstance(response, dict) else None
+            if kind == 'response.completed':
+                self._complete_output(response.get('output', []) if isinstance(response, dict) else [])
             if kind == 'response.incomplete':
                 reason = event['response'].get('incomplete_details', {}).get('reason')
                 if reason == 'content_filter':
@@ -188,5 +259,6 @@ class ResponsesParser:
 
     def drain(self) -> List[Dict[str, str]]:
         """取出并清空已完成的工具调用，调用方不接触参数分片。"""
-        calls, self._calls = self._calls, []
+        calls = list(self._calls.values())
+        self._calls.clear()
         return calls

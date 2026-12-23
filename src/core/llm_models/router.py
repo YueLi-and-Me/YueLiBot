@@ -12,7 +12,8 @@
 from __future__ import annotations
 
 from contextlib import aclosing
-from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Sequence, TypeVar
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Sequence, Set, TypeVar
+
 import asyncio
 import json
 import random
@@ -68,6 +69,7 @@ def _remaining(
     order: Sequence[ModelCandidate],
     index: int,
     blocked_scopes: set[tuple[str, str]],
+    exhausted: Set[str],
 ) -> int:
     """统计当前候选之后还有几个真正会被尝试的候选。
 
@@ -77,13 +79,14 @@ def _remaining(
     :param order: 本轮候选顺序。
     :param index: 当前候选在 ``order`` 中的下标。
     :param blocked_scopes: 已被判定确定性失败的 ``(厂商, 模型族)`` 集合。
+    :param exhausted: 本轮收到明确账户余额不足错误的厂商配置名称。
     :return: 下标之后未被同族跳过规则排除的候选数量。
     副作用：只读入参。
     """
     return sum(
         1
         for later in order[index + 1:]
-        if _policy_scope(later) not in blocked_scopes
+        if later.provider not in exhausted and _policy_scope(later) not in blocked_scopes
     )
 
 
@@ -347,6 +350,8 @@ class ModelRouter:
         self._candidates = list(candidates)
         self._strategy = strategy
         self._health = health or ProviderHealth()
+        # 各任务等待首字和完整决策的期限不同。单个模型超时不代表整个厂商不可用。
+        self._timeouts = ProviderHealth()
         self._first_token_timeout_ms = first_token_timeout_ms
         self._slow_threshold_ms = slow_threshold_ms
         # 每个任务独立计数；order() 在进入任何 await 前完成，当前事件循环中的
@@ -369,6 +374,7 @@ class ModelRouter:
         ):
             return
         self._candidates = list(routing.candidates)
+        self._timeouts = ProviderHealth()
         self._strategy = routing.strategy
         self._first_token_timeout_ms = routing.first_token_timeout_ms
         self._slow_threshold_ms = routing.slow_threshold_ms
@@ -423,8 +429,13 @@ class ModelRouter:
         ordered = list(self._candidates)
         if self._strategy == 'random':
             ordered = random.sample(ordered, len(ordered))
-        ready = [c for c in ordered if self._health.available(c.provider)]
-        cooling = [c for c in ordered if not self._health.available(c.provider)]
+        ready: List[ModelCandidate] = []
+        cooling: List[ModelCandidate] = []
+        for candidate in ordered:
+            if self._health.available(candidate.provider) and self._timeouts.available(candidate.name):
+                ready.append(candidate)
+            else:
+                cooling.append(candidate)
         if self._strategy == 'balance':
             # 只在健康候选中轮询，避免冷却候选占用轮次导致分配倾斜；所有候选都
             # 冷却时仍轮询完整集合，让失败诊断与自动恢复路径保持可达。
@@ -434,6 +445,17 @@ class ModelRouter:
             rotated = pool[offset:] + pool[:offset]
             return rotated + cooling if ready else rotated
         return ready + cooling
+
+    def _record_failure(self, candidate: ModelCandidate, kind: str) -> None:
+        """任务超时只降低本任务该模型的顺序，连接或账户故障仍由各任务共享。"""
+        if kind == 'timeout':
+            self._timeouts.penalize(candidate.name)
+        elif kind not in ('format', 'toolcall'):
+            self._health.penalize(candidate.provider)
+
+    def _record_success(self, candidate: ModelCandidate) -> None:
+        self._timeouts.recover(candidate.name)
+        self._health.recover(candidate.provider)
 
     def client(self, candidate: ModelCandidate) -> OpenAiChatProvider:
         """获取候选对应的 OpenAI 兼容客户端，并按候选名称缓存实例。
@@ -589,6 +611,16 @@ class ModelRouter:
         :raises LlmError: 与 ``stream`` 相同。
         """
         order = self.order()
+        # 同一任务可以同时配置文字和视觉候选。含图请求的每次尝试都必须能看图，
+        # 否则切换厂商时可能把图片交给纯文字接口，连带触发整个厂商的冷却。
+        if self.task in ('planner', 'replyer') and any(
+            block.get('type') == 'image_url'
+            for message in messages if isinstance(message.get('content'), list)
+            for block in message['content']
+        ):
+            order = [candidate for candidate in order if candidate.visual]
+            if not order:
+                raise LlmError('model', f'{self.task} 的含图请求没有可用的视觉候选')
         if not order:
             raise self._no_candidate_error()
 
@@ -605,7 +637,11 @@ class ModelRouter:
         # - 后果：不跳过则每个同族候选都要承担一次完整请求的延迟与费用，而候选
         #   列表整族同厂时，切换等于没有备份。
         blocked_scopes: set[tuple[str, str]] = set()
+        exhausted: Set[str] = set()
+        tried = 0
         for index, candidate in enumerate(order):
+            if candidate.provider in exhausted:
+                continue
             family = _model_family(candidate)
             scope = _policy_scope(candidate)
             if scope in blocked_scopes:
@@ -620,6 +656,7 @@ class ModelRouter:
                 continue
             # 是否已把不可重放的输出交给调用方。判据只认正文与工具调用：
             # reasoning 只进观测面板，此时切换候选不会造成重复台词或重复副作用。
+            tried += 1
             yielded = False
             # 本次尝试的用量账在发起请求前创建，收尾统一在 finally 里落一次。结局
             # 默认记为被打断：调用方提前关流（GeneratorExit）与任务取消都不经过下面
@@ -693,7 +730,7 @@ class ModelRouter:
                         if not require_text and not should_validate:
                             # 非文本任务或兼容接口可能合法地返回空流，维持既有语义；
                             # 只有调用方显式要求正文时才把空流作为候选失败。
-                            self._health.recover(candidate.provider)
+                            self._record_success(candidate)
                             outcome = 'ok'
                             return
                         raise LlmError(
@@ -798,7 +835,7 @@ class ModelRouter:
                             if is_committing_chunk(chunk):
                                 yielded = True
                             yield chunk
-                    self._health.recover(candidate.provider)
+                    self._record_success(candidate)
                     outcome = 'ok'
                     return
             except LlmError as exc:
@@ -822,8 +859,10 @@ class ModelRouter:
                 # 结构化格式不合格与工具调用交白卷都不是网络故障：前者是模型与本
                 # 任务协议不匹配，后者是模型与网关的组合故障，不应让同厂商其它
                 # 模型和任务一起进入冷却。
-                if exc.kind not in ('format', 'toolcall'):
-                    self._health.penalize(candidate.provider)
+                self._record_failure(candidate, exc.kind)
+                # 同一厂商配置共用账户。仅跳过本轮其余候选，下轮按健康状态重新排序。
+                if exc.account_exhausted:
+                    exhausted.add(candidate.provider)
                 # 交白卷与内容拒绝同属同族同厂商的确定性失败，后续同族候选本轮
                 # 不再尝试。
                 if exc.kind in ('blocked', 'toolcall'):
@@ -836,7 +875,7 @@ class ModelRouter:
                     errorKind=exc.kind,
                     hint=error_hint(exc.kind),
                     reason=str(exc),
-                    remaining=_remaining(order, index, blocked_scopes),
+                    remaining=_remaining(order, index, blocked_scopes, exhausted),
                 )
             except Exception:
                 outcome = 'failed'
@@ -846,7 +885,7 @@ class ModelRouter:
                     exchange.record_usage(attempt.usage)
                     attempt.settle(outcome)
 
-        logger.error('model_all_failed', task=self.task, tried=len(order))
+        logger.error('model_all_failed', task=self.task, tried=tried)
         raise last_error if last_error else self._no_candidate_error()
 
     async def run(self, call: Callable[[ModelCandidate], Awaitable[T]]) -> T:
@@ -882,7 +921,11 @@ class ModelRouter:
         last_error: Exception | None = None
         # 与流式路径同一条纪律：blocked 是确定性失败，同族候选不必再试。
         blocked_scopes: set[tuple[str, str]] = set()
+        exhausted: Set[str] = set()
+        tried = 0
         for index, candidate in enumerate(order):
+            if candidate.provider in exhausted:
+                continue
             family = _model_family(candidate)
             scope = _policy_scope(candidate)
             if scope in blocked_scopes:
@@ -895,6 +938,7 @@ class ModelRouter:
                     reason='同族模型已出现确定性失败（内容策略拒绝或工具调用交白卷），重试必然同样失败',
                 )
                 continue
+            tried += 1
             attempt = UsageAttempt(self.task, candidate, current_plugin_origin())
             # 结局默认记为被打断：任务取消不经过 except Exception 分支。
             outcome: AttemptOutcome = 'interrupted'
@@ -907,7 +951,7 @@ class ModelRouter:
                 )
                 with collect_usage() as collector:
                     result = await call(candidate)
-                self._health.recover(candidate.provider)
+                self._record_success(candidate)
                 outcome = 'ok'
                 return result
             except Exception as exc:
@@ -927,8 +971,9 @@ class ModelRouter:
                 # - format 表示模型或配置与任务协议不匹配（如向量维度不符、旧版模型不支持
                 #   融合输入），每次调用都会复现；
                 # - 计入故障会使同一厂商的全部候选进入冷却期，对话任务的候选顺序随之改变。
-                if error_kind not in ('format', 'toolcall'):
-                    self._health.penalize(candidate.provider)
+                self._record_failure(candidate, error_kind)
+                if isinstance(exc, LlmError) and exc.account_exhausted:
+                    exhausted.add(candidate.provider)
                 if error_kind == 'blocked':
                     blocked_scopes.add(scope)
                 logger.warning(
@@ -939,14 +984,14 @@ class ModelRouter:
                     errorKind=error_kind,
                     hint=error_hint(error_kind),
                     reason=str(exc),
-                    remaining=_remaining(order, index, blocked_scopes),
+                    remaining=_remaining(order, index, blocked_scopes, exhausted),
                 )
             finally:
                 if collector is not None and collector.usage is not None:
                     attempt.observe(collector.usage)
                 attempt.settle(outcome, metered=collector is not None and collector.metered)
 
-        logger.error('model_all_failed', task=self.task, tried=len(order))
+        logger.error('model_all_failed', task=self.task, tried=tried)
         assert last_error is not None   # order 非空，循环至少跑过一次
         raise last_error
 
@@ -966,6 +1011,7 @@ class ModelRouter:
                 for c in self._candidates
             ],
             'coolingDown': self._health.snapshot(),
+            'modelTimeouts': self._timeouts.snapshot(),
         }
 
 

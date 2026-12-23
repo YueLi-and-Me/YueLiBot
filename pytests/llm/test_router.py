@@ -143,6 +143,20 @@ def _router_with(clients: dict[str, _FakeClient], strategy: str = 'sequential',
     return router
 
 
+@pytest.mark.parametrize('task', ['planner', 'replyer'])
+async def test_image_blocks_require_visual_candidates(task: str) -> None:
+    plain = _candidate('文字', 'A')
+    vision = _candidate('视觉', 'B').model_copy(update={'visual': True})
+    router = ModelRouter(task, [plain, vision], 'sequential')
+    clients = {candidate.name: _FakeClient([candidate.name]) for candidate in (plain, vision)}
+    picture = {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,AA=='}}
+    with mock.patch.object(router, 'client', side_effect=lambda candidate: clients[candidate.name]):
+        for content, expected in (([picture], '视觉'), ('你好', '文字')):
+            output = [chunk['text'] async for chunk in router.stream([{'role': 'user', 'content': content}])]
+            assert output == [expected]
+    assert clients['文字'].calls == clients['视觉'].calls == 1
+
+
 class _ToolCallClient(_FakeClient):
     """按脚本在流末产出一条工具调用增量的假客户端。"""
 
@@ -444,6 +458,21 @@ async def test_failed_provider_goes_last_until_cooldown_expires() -> None:
     await _collect(router)
     assert clients['主力'].calls == 1, '冷却期内不该再撞挂掉的主力'
     assert clients['备用'].calls == 2
+
+
+async def test_timeout_only_demotes_one_candidate_in_one_task() -> None:
+    health = ProviderHealth()
+    main = _candidate('决策', '共用')
+    second = _candidate('备用', '其他')
+    planner = ModelRouter('planner', [main, second], health=health)
+    replyer = ModelRouter('replyer', [main, second], health=health)
+    clients = {'决策': _FakeClient(error=LlmError('timeout', '首字超时')), '备用': _FakeClient(['成功'])}
+    with mock.patch.object(planner, 'client', side_effect=lambda candidate: clients[candidate.name]):
+        await _collect(planner)
+    assert planner.order() == [second, main]
+    assert replyer.order() == [main, second]
+    assert set(planner.inspect()['modelTimeouts']) == {'决策'}
+    assert health.available('共用')
 
 
 def test_cooldown_expiry_returns_the_provider_to_the_front() -> None:

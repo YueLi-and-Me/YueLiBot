@@ -95,6 +95,8 @@ def _redact(value: Any) -> Any:
     副作用：不修改输入容器。
     :performance: 按容器元素数量递归遍历。
     """
+    if isinstance(value, str) and value.startswith('data:image/'):
+        return '[图片数据已省略]'
     if isinstance(value, dict):
         return {
             key: (_REDACTED if str(key).lower() in _SECRET_FIELDS else _redact(item))
@@ -137,7 +139,7 @@ def record_internal_request(
             'stage': stage,
             'turnId': turn_id,
             'streamId': stream_id,
-            'messages': deepcopy(messages),
+            'messages': _redact(messages),
             'temperature': temperature,
             'maxTokens': max_tokens,
             'responseFormat': deepcopy(response_format),

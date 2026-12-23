@@ -1,6 +1,7 @@
 """Responses 协议契约：仅使用假 HTTP 传输，覆盖正文、终止事件与错误分类。"""
 
 from typing import Dict, List
+
 import json
 
 import httpx
@@ -68,6 +69,41 @@ async def test_responses_request_body(monkeypatch):
 async def test_responses_deltas(monkeypatch, kind, key):
     install_stream(monkeypatch, [{'type': kind, 'delta': '内容'}, {'type': 'response.completed'}])
     assert await collect(provider()) == [{key: '内容'}]
+
+
+async def test_responses_round_trip_normalizes_tool_history(monkeypatch):
+    captured = []
+    install_stream(monkeypatch, [{'type': 'response.completed'}], captured)
+    await collect(provider(), [
+        {'role': 'assistant', 'content': None, 'tool_calls': [
+            {'id': 'r1', 'type': 'function', 'function': {'name': 'recall', 'arguments': '{}'}},
+        ]},
+        {'role': 'tool', 'tool_call_id': 'r1', 'content': '没有找到'},
+    ])
+    assert json.loads(captured[0].content)['input'] == [
+        {'type': 'function_call', 'name': 'recall', 'arguments': '{}', 'call_id': 'r1'},
+        {'type': 'function_call_output', 'call_id': 'r1', 'output': '没有找到'},
+    ]
+    with pytest.raises(ValueError, match='缺少匹配'):
+        await collect(provider(), [{'role': 'tool', 'tool_call_id': 'r2', 'content': '错误来源'}])
+
+
+@pytest.mark.parametrize('prefix', ['', '已', '已发'])
+async def test_responses_final_output_only_emits_missing_text(monkeypatch, prefix: str):
+    item = {'type': 'message', 'content': [{'type': 'output_text', 'text': '已发'}]}
+    events = [{'type': 'response.output_text.delta', 'delta': prefix}] if prefix else []
+    install_stream(monkeypatch, [*events, {'type': 'response.completed', 'response': {'output': [item]}}])
+    assert ''.join(chunk['text'] for chunk in await collect(provider())) == '已发'
+
+
+@pytest.mark.parametrize('with_item', [True, False])
+async def test_responses_completed_calls_are_delivered_once(monkeypatch, with_item: bool):
+    call = {'type': 'function_call', 'name': 'reply', 'call_id': 'call_a', 'arguments': '{}'}
+    events = [{'type': 'response.output_item.done', 'item': call}] if with_item else []
+    install_stream(monkeypatch, [*events, {'type': 'response.completed', 'response': {'output': [call]}}])
+    assert await collect(provider(), tools=[{'type': 'function', 'function': {'name': 'reply'}}]) == [
+        {'tool_calls': [{'id': 'call_a', 'name': 'reply', 'arguments': '{}'}]},
+    ]
 
 
 async def test_responses_tool_call_id(monkeypatch):

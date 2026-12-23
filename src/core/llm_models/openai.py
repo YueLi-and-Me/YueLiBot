@@ -43,18 +43,25 @@ class LlmError(Exception):
         没有时为 ``None``。
     """
 
-    def __init__(self, kind: str, message: str, detail: str = '') -> None:
+    def __init__(self, kind: str, message: str, detail: str = '', *, code: str = '') -> None:
         """创建带分类和原始详情的模型错误。
 
         :param kind: 供重试和候选切换判断的错误类别。
         :param message: 面向日志或用户的错误消息。
         :param detail: 可选的服务端原始响应片段，默认值为空字符串。
+        :param code: 厂商原始错误码，区分账户余额与单个模型的配额限制。
         副作用：初始化异常属性，不执行网络操作。
         """
         super().__init__(message)
         self.kind = kind   # auth | billing | quota | model | network | timeout | blocked | format | toolcall | aborted | unknown
         self.detail = detail
+        self.code = code
         self.usage: TokenUsage | None = None
+
+    @property
+    def account_exhausted(self) -> bool:
+        """仅明确的账户级拒绝可以跳过同账户其他模型，限流和单模型免费额度仍独立。"""
+        return self.code.casefold() == 'insufficient_user_quota'
 
 
 class MissingToolCallError(LlmError):
@@ -177,7 +184,7 @@ def _classify_code(code: str) -> str:
         return 'blocked'
     # 免费额度用尽且禁止付费调用时，重复请求无法恢复；必须先于泛化 Quota
     # 匹配识别，否则重试等待会耗尽首字窗口，把账务拒绝覆盖成超时。
-    if code.casefold() == 'allocationquota.freetieronly':
+    if code.casefold() in ('allocationquota.freetieronly', 'insufficient_user_quota'):
         return 'billing'
     if re.search(r'Quota|RateLimit|TPM|RPM|Throttl|insufficient', code, re.I): return 'quota'
     if re.search(r'Auth|ApiKey|Credential|Permission|invalid_api_key', code, re.I): return 'auth'
@@ -746,7 +753,7 @@ class OpenAiChatProvider:
             suffix = f'：code={code}'
         else:
             suffix = ''
-        raise LlmError(kind, f'模型接口返回 HTTP {resp.status_code}{suffix}', body_text[:400])
+        raise LlmError(kind, f'模型接口返回 HTTP {resp.status_code}{suffix}', body_text[:400], code=code)
 
     def _chat_body(
         self, messages: List[Dict], temperature: float, max_tokens: int | None,
@@ -853,6 +860,12 @@ class OpenAiChatProvider:
                         else:
                             chunk = _parse_sse_line(line, self._reasoning_parse_mode)
                         if chunk == 'done':
+                            if responses_parser is not None and responses_parser.final_text:
+                                if tag_parser is None:
+                                    yield {'text': responses_parser.final_text}
+                                else:
+                                    for parsed in tag_parser.push(responses_parser.final_text):
+                                        yield parsed
                             if tag_parser is not None:
                                 for parsed in tag_parser.flush():
                                     yield parsed
@@ -988,7 +1001,7 @@ def _parse_sse_line(
         # 服务端错误必须转换为统一 LlmError，路由器才能按类别决定是否重试。
         code = j['error'].get('code', '') or j['error'].get('type', '')
         msg = j['error'].get('message', '未知')
-        raise LlmError(_classify_code(str(code)), f'模型返回错误：{msg}')
+        raise LlmError(_classify_code(str(code)), f'模型返回错误：{msg}', code=str(code))
     choice = (j.get('choices') or [{}])[0]
     # 声明 include_usage 后，规范形状是末块 choices 为空、顶层带 usage；部分网关把
     # 用量放在 choices[0] 里。中间块的 usage 为 null，按没有处理。
