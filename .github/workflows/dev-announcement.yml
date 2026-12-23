@@ -1,0 +1,47 @@
+name: 开发版公告
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 开发版号，如 0.3.2-dev.1
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 校验开发者身份和 dev 分支
+        env:
+          DEVELOPER: ${{ vars.UPDATE_DEVELOPER }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/dev
+          test -n "$DEVELOPER"
+          test "$GITHUB_ACTOR" = "$DEVELOPER"
+          test "$GITHUB_TRIGGERING_ACTOR" = "$DEVELOPER"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: 从本次提交提取开发版说明
+        env:
+          VERSION: ${{ inputs.version }}
+        run: node telemetry-server/dev-payload.mjs "$VERSION" "$GITHUB_SHA" > "$RUNNER_TEMP/dev.json"
+      - name: 广播开发版
+        env:
+          RELAY_URL: ${{ secrets.UPDATE_RELAY_URL }}
+          RELAY_TOKEN: ${{ secrets.UPDATE_RELAY_TOKEN }}
+        run: |
+          test -n "$RELAY_URL" && test -n "$RELAY_TOKEN" || exit 1
+          status=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
+            "${RELAY_URL%/}/update/publish" \
+            -H "Authorization: Bearer ${RELAY_TOKEN}" \
+            -H 'Content-Type: application/json' \
+            --data-binary "@$RUNNER_TEMP/dev.json")
+          echo "开发版广播返回 HTTP $status"
+          test "$status" = 204
