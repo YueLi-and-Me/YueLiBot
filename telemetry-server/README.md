@@ -3,7 +3,7 @@
 月璃的匿名统计后端：一个 Cloudflare Worker 加一个 D1 数据库，负责下发安装
 标识、接收心跳、向开发者提供聚合数据。客户端在 [`src/core/runtime/telemetry.py`](../src/core/runtime/telemetry.py)。
 
-这一套是可选的。仓库里 `TELEMETRY_ENDPOINT` 为空，整条链路惰性，不部署也
+这一套是可选的。将 `TELEMETRY_ENDPOINT` 设为空时，整条链路惰性，不部署也
 不影响任何功能——部署只在你想统计自己那份分发的装机情况时才需要。
 
 ## 为什么要自建域名
@@ -140,8 +140,20 @@ npx wrangler deploy
 
 ## 版本广播
 
-发布工作流在 GitHub Release 创建后通过 `POST /update/publish` 写入版本号。
-`GET /update/latest` 返回最新版本号。公开发行的客户端不订阅群公告，也不需要配置群号。
+### 正式版自动公告
+
+推送 `vX.Y.Z` 标签后，Release 工作流在发布成功并确认标签一致、非草稿、非预发布后写入版本号。仓库 Actions 的 `UPDATE_RELAY_URL` 填广播服务根地址，`UPDATE_RELAY_TOKEN` 对应 Worker 的 `UPDATE_TOKEN`。缺少密钥时工作流只警告并跳过正式版广播。匿名读取 `GET /update/latest` 仍返回正式版，旧客户端无需改动。公开发行的客户端不订阅群公告。
+
+### 开发版手动公告
+
+1. 在 `telemetry-server` 下按建表步骤对现有 D1 重新执行 `schema.sql`，再部署 Worker。新增 `dev_releases` 表，不清空已有正式版记录。
+2. 将 `dev-announcement.yml` 放入默认分支和 dev 分支的 `.github/workflows/`。dev 分支还需包含日志文件和校验脚本。在仓库 Actions 的 Variables 中设置 `UPDATE_DEVELOPER` 为获授权的 GitHub 登录名（不带 @）。首次触发和重跑均校验操作人，未配置时禁止发送。保护工作流、dev 分支和发布令牌的修改权限。
+3. 参考 [开发版日志](../CHANGELOG.dev.md) 编写小节并提交到 dev。版本形如 `0.3.2-dev.1`，序号从 1 递增。日期使用 YYYY-MM-DD，正文至少有一行以 `- ` 开头，最多 3000 个 UTF-16 代码单元。正文、日期和提交号都会公开。
+4. 在 Actions 选择「开发版公告」，点击 Run workflow，分支选择 dev，填写不带 v 的完整版本号。日常提交不会触发公告，也不会创建 Release。缺少密钥或选错分支会失败。
+
+手动工作流使用相同的密钥向 `POST /update/publish` 提交 `channel=dev`、`version`、`date`、`commit` 和 `notes`。相同快照重跑返回 204，修改已广播版本或回退版本返回 409。204 仅表示服务端已登记，不能据此判断 QQ 已送达。
+
+`GET /update/latest?channel=dev` 返回最新快照。附加 `&after=0.3.2-dev.1` 时按版本顺序返回游标之后的第一条，无新公告时版本为空。可在项目根目录使用 Node 24 运行 `node --test telemetry-server/announcement.test.mjs` 验证本地广播协议。
 
 ## 日快照
 `installs` 表只有「此刻」，画不出趋势。Cron 每日 UTC 00:05 跑一次，把当天的

@@ -37,3 +37,13 @@ CREATE TABLE IF NOT EXISTS release_state (
   version      TEXT    NOT NULL,
   published_at INTEGER NOT NULL   -- 毫秒时间戳，写入时刻
 );
+
+-- 手动提交的开发版快照与正式版广播分表，主键为四段补零后的版本号。
+CREATE TABLE IF NOT EXISTS dev_releases (
+  sort_key TEXT PRIMARY KEY,
+  version TEXT NOT NULL UNIQUE,
+  date TEXT NOT NULL,
+  sha TEXT NOT NULL,
+  notes TEXT NOT NULL,
+  published_at INTEGER NOT NULL
+);

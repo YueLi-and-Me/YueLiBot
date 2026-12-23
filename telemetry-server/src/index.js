@@ -1,3 +1,5 @@
+import { devKey, publishDev, readDev, stablePattern, validDev } from './dev-announcement.mjs'
+
 /**
  * 月璃匿名安装统计的服务端，运行在 Cloudflare Workers 上，数据落在 D1。
  *
@@ -196,11 +198,11 @@ async function handleLatestVersion(env) {
 /**
  * 记录最新版本号，由发布流程在 Release 建成后调用。
  *
- * 只有一行，用 upsert 覆盖：这条端点的语义是「现在最新是哪个版本」，不是流水账。
+ * 正式版保留最新版本号，开发版追加手动提交的公开快照。
  *
- * @param {Request} request 入站请求，正文为 ``{"version": "0.1.3"}``。
+ * @param {Request} request 入站请求，省略 channel 时按正式版处理。
  * @param {{DB: D1Database, UPDATE_TOKEN?: string}} env Worker 绑定。
- * @returns {Promise<Response>} 204 无内容；鉴权失败 401；版本号不合法 400。
+ * @returns {Promise<Response>} 204 无内容；鉴权失败 401；格式错误 400；版本冲突 409。
  */
 async function handlePublishVersion(request, env) {
   const expected = env.UPDATE_TOKEN
@@ -216,17 +218,28 @@ async function handlePublishVersion(request, env) {
   } catch {
     return json({ error: 'invalid_json' }, 400)
   }
-  const version = sanitize(body?.version)
-  // 版本号要能参与比较，所以不接受任意字符串：公告端按数字段逐位比较，
-  // 存进一个畸形版本只会让所有 bot 静默地判断成「不是更新」。
-  if (!/^\d+(\.\d+)*$/.test(version)) {
+  if (body?.channel === 'dev') {
+    if (!validDev(body)) return json({ error: 'invalid_dev_announcement' }, 400)
+    if (!await publishDev(env.DB, body)) return json({ error: 'version_conflict' }, 409)
+    return new Response(null, { status: 204 })
+  }
+  if (body?.channel !== undefined && body.channel !== 'stable') return json({ error: 'invalid_channel' }, 400)
+  const version = body?.version
+  if (typeof version !== 'string' || !stablePattern.test(version)) {
     return json({ error: 'invalid_version' }, 400)
   }
 
-  await env.DB.prepare(
+  // 正式版工作流可能乱序完成。写入时再核对读到的版本，防止旧任务覆盖新版本。
+  const previous = await env.DB.prepare('SELECT version FROM release_state WHERE id = 1').first()
+  if (previous?.version === version) return new Response(null, { status: 204 })
+  const order = value => value.split('.').map(part => part.padStart(9, '0')).join('')
+  if (previous && order(previous.version) > order(version)) return json({ error: 'version_conflict' }, 409)
+  const result = await env.DB.prepare(
     'INSERT INTO release_state (id, version, published_at) VALUES (1, ?, ?) '
-    + 'ON CONFLICT(id) DO UPDATE SET version = excluded.version, published_at = excluded.published_at',
-  ).bind(version, Date.now()).run()
+    + 'ON CONFLICT(id) DO UPDATE SET version = excluded.version, published_at = excluded.published_at '
+    + 'WHERE release_state.version = ?',
+  ).bind(version, Date.now(), previous?.version ?? null).run()
+  if (result.meta.changes === 0) return json({ error: 'concurrent_publish' }, 409)
   return new Response(null, { status: 204 })
 }
 
@@ -357,7 +370,7 @@ export default {
    * @returns {Promise<Response>} 路由未命中时为 404。
    */
   async fetch(request, env) {
-    const { pathname } = new URL(request.url)
+    const { pathname, searchParams } = new URL(request.url)
     if (request.method === 'POST' && pathname === '/register') {
       return handleRegister(request, env)
     }
@@ -368,6 +381,13 @@ export default {
       return handleStats(request, env)
     }
     if (request.method === 'GET' && pathname === '/update/latest') {
+      const channel = searchParams.get('channel') ?? 'stable'
+      if (channel === 'dev') {
+        const after = searchParams.get('after')
+        if (after !== null && !devKey(after)) return json({ error: 'invalid_cursor' }, 400)
+        return json(await readDev(env.DB, after))
+      }
+      if (channel !== 'stable') return json({ error: 'invalid_channel' }, 400)
       return handleLatestVersion(env)
     }
     if (request.method === 'POST' && pathname === '/update/publish') {
