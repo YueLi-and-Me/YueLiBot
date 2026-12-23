@@ -1212,7 +1212,10 @@ def _cognition_protocol_rule(
     # 查典故和翻旧聊天依赖不同的资料，按本轮可用能力分别给出查询条件。
     guidance = ['- 看得懂的玩笑和能用常识回答的问题直接判断，不为接梗特意查询。']
     if 'inspect' in available or 'recall' in available:
-        guidance.append('- 只有明确提到往事或缺少关键前文时，才查过往互动。')
+        guidance.append(
+            '- 先看已有对话和引文。能回答就直接决定动作，缺少关键前文才查。'
+            '查过的内容不要换说法再查；只有需要另一件事或新的线索时才继续。'
+        )
     if 'consult' in available:
         guidance.append('- 对方问出处或具体事实，拿不准且影响回答时，可查知识库。群内约定以本群语境为准。')
     if tool_mode:

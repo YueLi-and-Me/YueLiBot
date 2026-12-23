@@ -209,3 +209,30 @@ async def test_dense_conversation_preserves_anchor_and_limits_excerpt():
     assert len(result.lines) == 10
     assert any(line.text == '今天去哪儿' for line in result.lines)
     assert list(result.lines) == sorted(result.lines, key=lambda line: line.at)
+
+
+@pytest.mark.parametrize(('question', 'needs_search'), [
+    ('还记得刚才在群里跟小林说什么了吗', False),
+    ('你在群里怎么回复小林的', False),
+    ('在群里跟阿竹说了什么', True),
+    ('你在群里跟小林说了什么，顺便查查上次见面的时间', True),
+    ('群里有人提过我以前的工作吗', True),
+])
+async def test_only_a_supported_quote_question_skips_memory_tools(db, question, needs_search):
+    history = await _lookup(_Transport())
+    names = []
+
+    def decide(tools):
+        names.extend(tool['function']['name'] for tool in tools)
+        return _reply_call('接着聊')(tools)
+
+    planner = _Planner([decide])
+    chat = _tool_chat(db, planner, _Replyer())
+    chat._cognitive_rounds = 4
+    direct = chat._registry.resolve_inbound('qq', 'direct', '24680', '24680', '旁观者', '', 1)
+    await chat.send(InboundMessage(text=question, context=direct, shared_group_history=history))
+    await _turn(chat, direct.stream.id)
+    assert len(planner.messages) == 1
+    assert 'reply' in names
+    assert ('recall' in names) is needs_search
+    assert ('inspect' in names) is needs_search

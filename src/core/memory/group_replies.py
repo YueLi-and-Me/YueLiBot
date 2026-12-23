@@ -16,6 +16,41 @@ _RECENT_SELF = re.compile(r'(?:刚刚?|方才).{0,16}(?:对我|跟我|给我|回
 _SAY = re.compile(r'<say\b[^>]*>(.*?)</say>', re.DOTALL)
 
 
+_ASK_WORDS = re.compile(
+    r'原话|哪句话|哪几句|说的啥|说的什么|怎么(?:说|回|答)|'
+    r'(?:说|聊|回|答|发|讲)(?:了|过|的)?(?:些|了些)?(?:什么|啥)'
+)
+_EXTRA_INTENT = re.compile(r'以前|上次|之前|往常|还[有想]|另外|顺便|对比|为什么|[；;\n]')
+
+
+def has_group_quote(query: str, history: SharedGroupHistory | None) -> bool:
+    """仅在已核验片段能直接回答原话问题时跳过旧记忆检索。
+
+    片段缺失、附带别的问题或问及其他时段时保留工具。人名只判断相关性，
+    不参与群权限验证。问对某人说了什么时还需核实片段内确实有助手回话。
+    """
+    if not history or not history.lines or not _ASK_WORDS.search(query) or _EXTRA_INTENT.search(query):
+        return False
+    # 只针对单一问题。不能让同批后续查询失去主动检索机会。
+    if re.search(r'[?？。！!]\s*\w', query):
+        return False
+    directed = re.search(r'(?:跟|对|和|给)([\w]{1,16}?)(?:说|聊|回|答|讲|发)', query)
+    if directed:
+        name = directed[1]
+        for i, line in enumerate(history.lines):
+            if line.speaker == 'bot' and name in line.text:
+                return True
+            addressed = line.speaker == 'reader' if name == '我' else (
+                line.speaker == 'member' and name in line.name
+            )
+            if addressed and any(item.speaker == 'bot' for item in history.lines[i + 1:]):
+                return True
+        return False
+    if '你' in query:
+        return any(line.speaker == 'bot' for line in history.lines)
+    return any(line.speaker != 'bot' and line.name in query for line in history.lines)
+
+
 def record_group_reply(
     db: sqlite3.Connection, context: ConversationContext, targets: Sequence[int],
     reply_id: int, delivered_at: int,

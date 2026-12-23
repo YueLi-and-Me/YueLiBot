@@ -120,7 +120,7 @@ from src.core.mcp.manager import McpManager
 from src.core.llm_models.openai import LlmError
 from src.core.llm_models.protocol import LlmProvider
 from src.core.llm_models.snapshot import bind_render_params, dump as dump_llm_request
-from src.core.memory.group_replies import record_group_reply
+from src.core.memory.group_replies import has_group_quote, record_group_reply
 from src.core.memory.relay import remember_response
 from src.core.memory.tuning import tuned_value
 from src.core.memory.store import (
@@ -3565,6 +3565,11 @@ class ChatService(
             cognitive_rounds=self._cognitive_rounds,
             allow_wait=allow_wait,
         )
+        # 仅在私聊问题与已核验的群聊引文对应时收起历史查询。先收窄帧再组合提示词，
+        # 使工具声明、XML 可用动作与实际校验一致。合并多条提问时保留搜索能力。
+        if (context.stream.kind == 'direct' and len(batch) == 1 and prepared.group_reply_context
+                and has_group_quote(prepared.query, batch[0].shared_group_history)):
+            frame = frame.with_available_actions(frame.available_actions - {'recall', 'inspect'})
         matches = self._plan_regex_targets(batch, batch_gate)
         priority_ids = tuple(mid for mid, match in matches.items() if match.mode == 'priority')
         forced = [msg for msg in batch if msg.message_id in matches and matches[msg.message_id].mode == 'force']

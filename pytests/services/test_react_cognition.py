@@ -433,3 +433,12 @@ async def test_chat_service_wires_react_end_to_end(db) -> None:
     assert [event['eventStatus'] for event in chain] == ['cognitive_step', 'committed']
     stored = [message.content for message in chat.memory.working_memory(context.stream.id, 20)]
     assert any('想起来了' in content for content in stored)
+
+
+async def test_xml_repeated_empty_search_is_not_executed_again() -> None:
+    action = _FakeAction('recall', text='没找到', hits=0)
+    provider = _MultiTurnProvider([[_RECALL_HEAD], [_RECALL_HEAD], [_REPLY]])
+    outcome = await _run(provider, rounds=3, actions=[action])
+    assert action.queries == ['上次的演出']
+    assert outcome.event_status == 'committed'
+    assert '没有再次执行' in provider.seen_messages[2][-1]['content']

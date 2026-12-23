@@ -42,7 +42,7 @@ from __future__ import annotations
 
 from contextlib import aclosing
 from dataclasses import dataclass, replace
-from typing import Any, Awaitable, Callable, Dict, List, Mapping, Sequence, Tuple, cast
+from typing import Any, Awaitable, Callable, Dict, List, Mapping, Sequence, Set, Tuple, cast
 
 import asyncio
 import json
@@ -61,6 +61,7 @@ from .action_protocol import (
     IllegalActionError,
     ReplyLength,
 )
+from .search_history import SearchHistory, query_key
 from .tool_schema import build_tool_definitions, decision_head_from_tool_call
 from .cognition import (
     OBSERVATION_EVENT_MAX_CHARS,
@@ -280,7 +281,7 @@ def _emit_tool_execution(
     :param call: 模型侧的工具调用原文，name 与 arguments 直接落账。
     :param frame: 本回合固定快照。
     :param round_index: 轮次序号。
-    :param event_status: committed / failed；截断的调用走 discarded 专用函数。
+    :param event_status: 成功、失败或重复跳过；终局后的截断由专用函数记录。
     :param duration_ms: 执行耗时。
     :param observation: 工具返回的完整结果，不截断：各工具已自带结果上限，
         这条事件是事后查看「查到了什么」的唯一完整记录。
@@ -557,25 +558,23 @@ class ConversationAgent:
             cognitive_scope is not None or external_tool_enabled
         )
         rounds_left = cognitive_rounds if react_enabled else 0
+        searches = SearchHistory()
         working_messages = list(messages)
         external_materials: List[Tuple[str, str, str]] = []
         round_index = 0
         while True:
             # 调用方给的动作集是权威的：它已经按 stream、门控态、平台能力与初始
-            # 预算算过一次。Agent 唯一多知道的是剩余轮数，因此这里只做减法，
+            # 预算算过一次。这里只根据剩余轮数和已查过的内容做减法，
             # 不重算：重算会产生第二份动作空间判据，两份会不一致。
-            round_frame = (
-                frame
-                if rounds_left > 0
-                else frame.with_available_actions(
-                    frame.available_actions - COGNITIVE_ACTIONS
-                )
-            )
+            # 只对当前回合收窄，不能把重复检索的状态带到下一个人或下一条消息。
+            disabled = COGNITIVE_ACTIONS if rounds_left <= 0 else searches.closed
+            round_frame = frame.with_available_actions(frame.available_actions - disabled) if disabled else frame
             outcome = await self._run_round(
                 round_frame,
                 working_messages,
                 gate_inputs,
                 gate_reason_codes,
+                searches=searches,
                 round_index=round_index,
                 cognitive_rounds_used=round_index,
                 prompt_hash=prompt_hash,
@@ -621,6 +620,7 @@ class ConversationAgent:
         gate_inputs: GateInputFacts,
         gate_reason_codes: tuple[str, ...],
         *,
+        searches: SearchHistory,
         round_index: int,
         cognitive_rounds_used: int,
         prompt_hash: str,
@@ -649,6 +649,7 @@ class ConversationAgent:
         :param frame: 已按本轮剩余预算收窄动作集的回合帧。
         :param messages: 本轮实际提交模型的消息序列；纠错消息追加在其副本尾部，
             调用方传入的列表不被修改。
+        :param searches: 本回合各轮与纠错尝试共享的记忆检索记录。
         :param round_index: 轮次序号，从 0 开始。
         :param cognitive_rounds_used: 进入本轮之前已用掉的认知轮次数。
         :param external_materials: 此前各轮的外部工具明细，供本轮回复生成原样使用。
@@ -666,6 +667,7 @@ class ConversationAgent:
                     frame,
                     gate_inputs,
                     gate_reason_codes,
+                    searches=searches,
                     round_index=round_index,
                     cognitive_rounds_used=cognitive_rounds_used,
                     prompt_hash=prompt_hash,
@@ -694,6 +696,7 @@ class ConversationAgent:
         gate_inputs: GateInputFacts,
         gate_reason_codes: tuple[str, ...],
         *,
+        searches: SearchHistory,
         round_index: int,
         cognitive_rounds_used: int,
         prompt_hash: str,
@@ -715,6 +718,7 @@ class ConversationAgent:
 
         :param messages: 本次尝试实际提交模型的消息序列，已含纠错回灌。
         :param frame: 已按本轮剩余预算收窄动作集的回合帧。
+        :param searches: 本回合各轮与纠错尝试共享的记忆检索记录。
         :param round_index: 轮次序号，从 0 开始。
         :param cognitive_rounds_used: 进入本轮之前已用掉的认知轮次数。
         :param started: 本轮计时起点，跨纠错尝试不变，事件耗时因此覆盖重试。
@@ -742,6 +746,8 @@ class ConversationAgent:
         # 本轮已执行的工具明细；一轮响应可以含多个工具，按执行顺序排列。
         # 认知动作与外部只读工具同列其中，共用同一份预算。
         steps: list[tuple[str, str, str]] = []
+        # 一个工具响应可能重复列出相同调用，重复项不占用工具预算。
+        seen_searches: Set[Tuple[ConversationAction, str]] = set()
         # 认知工具的本机故障标记：只用于让异常原样穿过外层分类器，不参与账本。
         tool_crash: BaseException | None = None
         # 本轮工具调用解析是否发生模型侧协议错误。只有这类错误允许纠错重试，
@@ -957,10 +963,20 @@ class ConversationAgent:
                                 raise
                             if call_head.action not in COGNITIVE_ACTIONS:
                                 decided_at = current_time()
+                            if call_head.action in COGNITIVE_ACTIONS:
+                                assert call_head.query is not None
+                                key = (call_head.action, query_key(call_head.query))
+                                if key in seen_searches:
+                                    _emit_tool_execution(
+                                        call, frame, round_index, event_status='discarded',
+                                        duration_ms=0, observation='同批重复检索，已跳过',
+                                    )
+                                    continue
+                                seen_searches.add(key)
                             tool_started_at = time.monotonic()
                             try:
                                 settled = await self._settle_head(
-                                    call_head, frame, cognitive_scope,
+                                    call_head, frame, cognitive_scope, searches, round_index,
                                 )
                             except Exception as tool_exc:
                                 _emit_tool_execution(
@@ -980,11 +996,11 @@ class ConversationAgent:
                                 raise
                             tool_duration_ms = int((time.monotonic() - tool_started_at) * 1000)
                             if settled is not None:
-                                step_status, step_decision, step_observation = settled
+                                step_status, step_decision, step_observation, reused = settled
                                 if call_head.action in COGNITIVE_ACTIONS:
                                     _emit_tool_execution(
                                         call, frame, round_index,
-                                        event_status='committed',
+                                        event_status='discarded' if reused else 'committed',
                                         duration_ms=tool_duration_ms,
                                         observation=step_observation,
                                         cross_person=(
@@ -1055,12 +1071,12 @@ class ConversationAgent:
                                 if head.action not in COGNITIVE_ACTIONS:
                                     decided_at = current_time()
                                 settled = await self._settle_head(
-                                    head, frame, cognitive_scope,
+                                    head, frame, cognitive_scope, searches, round_index,
                                 )
                                 if settled is not None:
                                     # 认知动作与静默都只有动作头：立即返回，其后
                                     # 若还有正文一律不解析、不流出、不计入。
-                                    status, decision, observation = settled
+                                    status, decision, observation, _ = settled
                                     if status == 'cognitive_step':
                                         # XML 路径一轮只有一个动作头，认知明细
                                         # 恒为单条；与工具路径共用同一份记账。
@@ -1263,7 +1279,9 @@ class ConversationAgent:
         head: DecisionHead,
         frame: DecisionFrame,
         cognitive_scope: CognitiveScope | None,
-    ) -> tuple[EventStatus, ConversationDecision, str] | None:
+        searches: SearchHistory,
+        round_index: int,
+    ) -> Tuple[EventStatus, ConversationDecision, str, bool] | None:
         """结算不产出正文的那两类动作头。
 
         认知工具经注册表统一执行、静默直接定案；两者都在动作头处终止本轮，
@@ -1273,7 +1291,9 @@ class ConversationAgent:
         :param head: 已通过帧校验的动作头。
         :param frame: 本回合固定快照。
         :param cognitive_scope: 认知检索范围；选到认知动作时必须存在。
-        :return: ``(状态, 决策, 观察正文)``；发言类动作返回 ``None``，表示调用方
+        :param searches: 本回合各轮的检索记录，执行异常时不缓存。
+        :param round_index: 当前认知轮次，协议纠错仍属于原轮次。
+        :return: ``(状态, 决策, 观察正文, 是否复用)``；发言类动作返回 ``None``，表示调用方
             还要继续取正文。
         :raises Exception: 认知工具执行失败原样上抛——那是本机故障，不转成模型
             失败状态。
@@ -1283,6 +1303,9 @@ class ConversationAgent:
             assert cognitive_scope is not None
             assert decision.query is not None
             assert self._tool_registry is not None, '认知执行必须注入工具注册表'
+            prior = searches.lookup(decision.action, decision.query, round_index)
+            if prior is not None:
+                return 'cognitive_step', decision, prior, True
             resolved = self._tool_registry.resolve(decision.action)
             if resolved is None or resolved.executor is None:
                 # 动作空间与注册表不同步属于装配错误，不允许降级成任何
@@ -1307,9 +1330,10 @@ class ConversationAgent:
                 raise RuntimeError(
                     f'{decision.action} 执行失败：{result.error_message}'
                 )
-            return 'cognitive_step', decision, result.observation
+            searches.remember(decision.action, decision.query, round_index, result.observation)
+            return 'cognitive_step', decision, result.observation, False
         if head.action == 'silent':
-            return 'silent_by_choice', head.to_decision(''), ''
+            return 'silent_by_choice', head.to_decision(''), '', False
         return None
 
     async def _stream_body(

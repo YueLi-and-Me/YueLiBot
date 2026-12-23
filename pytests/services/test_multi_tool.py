@@ -18,6 +18,7 @@ from src.core.agent.action_protocol import (
 )
 from src.core.agent.cognition import CognitiveObservation, CognitiveScope
 from src.core.agent.conversation import ConversationAgent
+from src.core.agent.search_history import query_key
 from src.core.observe.store import event_store
 from src.core.tooling.cognitive import CognitiveToolExecutor
 from src.core.tooling.registry import build_builtin_action_registry
@@ -30,10 +31,12 @@ class _ScriptedToolProvider:
         self.scripts = scripts
         self.calls_made = 0
         self.seen_messages: List[List[dict]] = []
+        self.tool_names: List[List[str]] = []
 
     async def stream(self, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
         index = self.calls_made
         self.calls_made += 1
+        self.tool_names.append([tool['function']['name'] for tool in kwargs['tools']])
         self.seen_messages.append(list(kwargs.get('messages') or []))
         if index >= len(self.scripts):
             raise AssertionError(f'工具脚本只准备了 {len(self.scripts)} 轮')
@@ -299,3 +302,51 @@ async def test_tool_crash_propagates_with_failed_event() -> None:
     events = _tool_events()
     assert [event['eventStatus'] for event in events] == ['failed']
     assert events[0]['toolName'] == 'recall'
+
+
+async def test_same_request_deduplicates_equivalent_memory_searches_before_budget() -> None:
+    recall = _FakeAction('recall')
+    _, _, outcome = await _run_tools([
+        [('recall', '{"query":"五月 旅行 上海"}'), ('recall', '{"query":"上海，五月，旅行"}')],
+        [_REPLY_CALL],
+    ], rounds=1, actions=[recall])
+    assert outcome.event_status == 'committed'
+    assert recall.queries == ['五月 旅行 上海']
+    assert [event['eventStatus'] for event in _tool_events()] == ['committed', 'discarded']
+
+
+async def test_duplicate_round_closes_only_repeated_search() -> None:
+    recall = _FakeAction('recall')
+    inspect = _FakeAction('inspect')
+    _, planner, outcome = await _run_tools([
+        [('recall', '{"query":"阿竹 读书会 五月"}')],
+        [('recall', '{"query":"五月  阿竹 读书会！"}')],
+        [('inspect', '{"query":"五月 阿竹 读书会"}')],
+        [_REPLY_CALL],
+    ], rounds=4, actions=[recall, inspect])
+    assert outcome.event_status == 'committed'
+    assert recall.queries == ['阿竹 读书会 五月']
+    assert inspect.queries == ['五月 阿竹 读书会']
+    assert 'recall' not in planner.tool_names[2] and 'inspect' in planner.tool_names[2]
+    assert '没有再次执行' in planner.seen_messages[2][-1]['content']
+
+
+async def test_distinct_searches_and_separate_turns_stay_independent() -> None:
+    recall = _FakeAction('recall')
+    for _ in range(2):
+        _, _, result = await _run_tools([
+            [('recall', '{"query":"甲 借给 乙"}')],
+            [('recall', '{"query":"乙 借给 甲"}')],
+            [_REPLY_CALL],
+        ], rounds=3, actions=[recall])
+        assert result.event_status == 'committed'
+    assert recall.queries == ['甲 借给 乙', '乙 借给 甲'] * 2
+
+
+def test_keyword_order_does_not_merge_dates_speakers_or_negation():
+    key = query_key('八月 我在群内跟阿竹聊过的话 场地 预约')
+    assert key == query_key('八月 阿竹 预约 场地 群里 我说的话')
+    assert key != query_key('八月 阿竹 预约 费用')
+    assert key != query_key('七月 阿竹 预约 场地')
+    assert query_key('没去展览') != query_key('去展览')
+    assert query_key('小张给小何回信') != query_key('小何给小张回信')
