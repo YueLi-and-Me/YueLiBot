@@ -7,7 +7,7 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', '!v*-*']
 
 permissions:
   contents: write
@@ -20,6 +20,10 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
+      - name: 校验正式版标签
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$ ]] || exit 1
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
@@ -83,6 +87,7 @@ jobs:
       - name: 广播新版本号
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           RELAY_URL: ${{ secrets.UPDATE_RELAY_URL }}
           RELAY_TOKEN: ${{ secrets.UPDATE_RELAY_TOKEN }}
         run: |
@@ -91,6 +96,9 @@ jobs:
             exit 0
           fi
           version="${GITHUB_REF_NAME#v}"
+          # 仅广播已公开的正式 Release，兼容对既有标签重新运行工作流。
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > release-check.json
+          node -e "const r = require('./release-check.json'); if (r.tag_name !== process.env.GITHUB_REF_NAME || r.draft !== false || r.prerelease !== false) process.exit(1)"
           status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
             "${RELAY_URL%/}/update/publish" \
             -H "Authorization: Bearer ${RELAY_TOKEN}" \
