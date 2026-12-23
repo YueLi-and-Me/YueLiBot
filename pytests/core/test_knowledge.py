@@ -15,6 +15,7 @@ from __future__ import annotations
 import sqlite3
 import struct
 
+from src.core.memory import knowledge
 from src.core.memory.knowledge import (
     index_knowledge,
     related_concepts,
@@ -155,3 +156,31 @@ def test_touch_knowledge_counts_hits(db) -> None:
     touch_knowledge(db, [], now=_NOW)
     touch_knowledge(db, [99999], now=_NOW)
     assert db.execute('SELECT COUNT(*) FROM knowledge').fetchone()[0] == before
+
+
+def test_公告检索按通道和完整版本隔离(db: sqlite3.Connection, monkeypatch) -> None:
+    """即使向量完全相同，另一通道、旧版本及非公开知识也不能混入结果。"""
+    ids = _seed(db, [
+        'YueLiBot 0.3.2-dev.9 版本（dev 分支开发版）的更新：测试一',
+        'YueLiBot 0.3.2-dev.10 版本（dev 分支开发版）的更新：测试二',
+        'YueLiBot 0.3.2 版本【正式版】的更新：正式发布',
+        'YueLiBot 0.3.2-dev.10 版本的更新：非公开内容',
+    ])
+    vector = _vec(1.0, 0.0, 0.0, 0.0)
+    for kid, source in zip(ids, ('dev_release_notes', 'dev_release_notes', 'release_notes', 'fact_extract')):
+        db.execute('UPDATE knowledge SET source = ? WHERE id = ?', (source, kid))
+        store_knowledge_vector_pair(db, kid, vector)
+    db.commit()
+    for public in (False, True):
+        hits = search_knowledge(db, '正式版和 dev 版更新', 10, query_embedding=vector, public_only=public)
+        assert not set(ids[:3]).intersection(hit.id for hit in hits)
+    monkeypatch.setattr(knowledge, 'release_access', lambda: True)
+    for query, expected in (
+        ('最新 dev 更新', {ids[1]}),
+        ('0.3.2-dev.9 更新', {ids[0]}),
+        ('0.3.2 更新', {ids[2]}),
+        ('正式版和 dev 版更新有什么区别', set(ids[:3])),
+    ):
+        for embedding in (None, vector):
+            hits = search_knowledge(db, query, 10, public_only=True, query_embedding=embedding)
+            assert {hit.id for hit in hits} == expected, query

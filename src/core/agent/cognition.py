@@ -34,7 +34,7 @@ from src.core.memory.association import (
 )
 from src.core.memory.dense import KnowledgeVectorIndex
 from src.core.memory.knowledge import (
-    PUBLIC_KNOWLEDGE_SQL, KnowledgeHit, knowledge_candidates, search_knowledge, touch_knowledge,
+    PUBLIC_KNOWLEDGE_SQL, RELEASE_SOURCES_SQL, KnowledgeHit, knowledge_candidates, search_knowledge, touch_knowledge,
 )
 from src.core.memory.scope import fact_visible_in_stream
 from src.core.memory.store import MemoryStore, RecalledEpisode, ScopedFact, StoredMessage
@@ -282,7 +282,7 @@ class RecallAction:
             ).fetchone()
             return f'还想到你们聊过：{_clip(str(row[0]), _ITEM_MAX_CHARS)}' if row else ''
         row = self._db.execute(
-            'SELECT content FROM knowledge WHERE id = ?', (hit.ref_id,)
+            f'SELECT content FROM knowledge WHERE id = ? AND NOT ({RELEASE_SOURCES_SQL})', (hit.ref_id,)
         ).fetchone()
         return f'还想到：{_clip(str(row[0]), _ITEM_MAX_CHARS)}' if row else ''
 

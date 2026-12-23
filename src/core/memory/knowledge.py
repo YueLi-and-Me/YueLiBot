@@ -17,8 +17,9 @@ knowledge 不是「Bot 的记忆」而是「Bot 知道的事」：没有衰减�
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Callable, List, Sequence, Tuple
 
+import re
 import sqlite3
 
 import numpy as np
@@ -165,9 +166,43 @@ class KnowledgeHit:
     score: float
 
 
-# 全局可用的来源仅含主动导入的资料、版本说明以及明确出自群聊的抽取结果。
+# 全局可用的来源仅含主动导入的资料以及明确出自群聊的抽取结果。
 # 老版自动抽取没有会话标记，不能由当前查询者的身份反推出原始来源。
-PUBLIC_KNOWLEDGE_SQL = "source IN ('import_center','migrate-m4','release_notes','fact_extract:group')"
+PUBLIC_KNOWLEDGE_SQL = "source IN ('import_center','migrate-m4','fact_extract:group')"
+# 公告只由开发者插件授权查询，不通过联想扩散绕过通道筛选。
+RELEASE_SOURCES_SQL = "source IN ('release_notes','dev_release_notes')"
+release_access: Callable[[], bool] | None = None
+
+
+def _release_scope(query: str) -> Tuple[str, List[str]]:
+    """只约束发布说明。默认查正式版，明确对比时保留两个通道。
+
+    公告按各自通道递增写入，每条以同一项目名和完整版本号开头。
+    最新版本按该来源最后写入的前缀定位，不能用字符串排序开发版序号。
+    """
+    dev = re.search(r'(?<![a-z])dev(?![a-z])|开发版|开发分支', query, re.I)
+    stable = re.search(r'(?<![a-z])(?:stable|main)(?![a-z])|正式版|稳定版', query, re.I)
+    if dev and stable:
+        return '', []
+    selected, excluded = ('dev_release_notes', 'release_notes') if dev else ('release_notes', 'dev_release_notes')
+    scope = ' AND source != ?'
+    args = [excluded]
+    versions = re.findall(r'(?<![0-9.])[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?(?![0-9.])', query.lower())
+    if len(versions) == 1:
+        version = versions[0]
+        prefix = f'YueLiBot {version}'
+        pattern = prefix + ('-dev.% 版本%' if dev and '-dev.' not in version else ' 版本%')
+        scope += ' AND (source != ? OR content LIKE ?)'
+        args.extend([selected, pattern])
+    elif not versions and re.search(r'最新|最近|上次|这次|本次', query) and (
+        dev or stable or re.search(r'月璃|yuelibot|版本更新', query, re.I)
+    ):
+        scope += """ AND (source != ? OR content LIKE (
+            SELECT substr(content, 1, instr(content, ' 版本')) || '版本%'
+            FROM knowledge WHERE source = ? ORDER BY id DESC LIMIT 1
+        ))"""
+        args.extend([selected, selected])
+    return scope, args
 
 
 def search_knowledge(
@@ -246,7 +281,18 @@ def knowledge_candidates(
     match = match_query(query)
     if not match and query_embedding is None:
         return []
-    scope = f' AND {PUBLIC_KNOWLEDGE_SQL}' if public_only else ''
+    access = release_access
+    allowed = access is not None and access()
+    scope = ''
+    if public_only:
+        scope = f' AND {PUBLIC_KNOWLEDGE_SQL}'
+        if allowed:
+            scope = f' AND ({PUBLIC_KNOWLEDGE_SQL} OR {RELEASE_SOURCES_SQL})'
+    elif not allowed:
+        scope = f' AND NOT ({RELEASE_SOURCES_SQL})'
+    # 全文和向量查正文共用同一来源条件，避免重排重新带回另一通道。
+    release_scope, release_args = _release_scope(query) if allowed else ('', [])
+    scope += release_scope
     lexical: dict[int, float] = {}
     contents: dict[int, str] = {}
     if match:
@@ -255,7 +301,7 @@ def knowledge_candidates(
                FROM knowledge_fts JOIN knowledge k ON k.id = knowledge_fts.rowid
                WHERE knowledge_fts MATCH ?{scope}
                ORDER BY bm ASC LIMIT ?''',
-            (match, per_channel),
+            (match, *release_args, per_channel),
         ):
             lexical[int(row[0])] = relevance_from_bm25(row[2])
             contents[int(row[0])] = row[1]
@@ -271,7 +317,7 @@ def knowledge_candidates(
             placeholders = ','.join('?' * len(dense_only))
             for row in db.execute(
                 f'SELECT id, content FROM knowledge WHERE id IN ({placeholders}){scope}',
-                dense_only,
+                (*dense_only, *release_args),
             ):
                 contents[int(row[0])] = row[1]
             if match:
