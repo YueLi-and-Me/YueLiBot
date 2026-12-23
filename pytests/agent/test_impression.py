@@ -300,3 +300,31 @@ class TestMultiPersonRecall:
         assert db.execute(
             'SELECT hit_count FROM facts WHERE id = ?', (mine,)
         ).fetchone()[0] == 0
+
+
+async def test_refresh_does_not_count_messages_arriving_during_generation(db):
+    store = MemoryStore(db)
+    _fill_chat(store, 1, 8)
+
+    class Incoming:
+        async def stream(self, **kwargs):
+            _fill_chat(store, 1, 32)
+            yield {'text': '只看了开始的八条消息'}
+
+    service = _make_service(store, Incoming())
+    await service.current(1, bot_name='月璃', speaker_name=_speaker, temperature=0.3, max_tokens=None, now=NOW)
+    assert service.cached(1, NOW + 1) is None
+
+
+async def test_window_change_discards_inflight_impression(db):
+    store = MemoryStore(db)
+    _fill_chat(store, 1, 8)
+
+    class ChangeWindow:
+        async def stream(self, **kwargs):
+            service.configure_window(20)
+            yield {'text': '旧窗口的印象'}
+
+    service = _make_service(store, ChangeWindow())
+    result = await service.current(1, bot_name='月璃', speaker_name=_speaker, temperature=0.3, max_tokens=None, now=NOW)
+    assert result is None and service.cached(1, NOW + 1) is None

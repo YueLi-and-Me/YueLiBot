@@ -13,10 +13,10 @@
 
 from __future__ import annotations
 
-import asyncio
-
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Callable, Dict, Optional
+
+import asyncio
 
 from .history import strip_say_tags, strip_side_effect_tags
 
@@ -115,8 +115,9 @@ class ConversationImpressions:
         self._store = store
         self._provider = provider
         self._window = window_messages
-        self._states: dict[int, _StreamImpression] = {}
-        self._locks: dict[int, asyncio.Lock] = {}
+        self._states: Dict[int, _StreamImpression] = {}
+        self._revision = 0
+        self._locks: Dict[int, asyncio.Lock] = {}
 
     def configure_window(self, window_messages: int) -> None:
         """热更新历史窗口并清除按旧窗口生成的缓存，保留正在使用的会话锁。
@@ -126,7 +127,17 @@ class ConversationImpressions:
         """
         if self._window != window_messages:
             self._window = window_messages
+            self._revision += 1
             self._states.clear()
+
+    def cached(self, stream_id: int, now: int) -> Optional[str]:
+        """只读取仍在有效时间和消息窗口内的印象，不发起模型请求。"""
+        state = self._states.get(stream_id)
+        if state is None or now - state.generated_at >= IMPRESSION_TTL_MS:
+            return None
+        if self._store.message_count_after(stream_id, state.message_id) >= IMPRESSION_MIN_NEW_MESSAGES:
+            return None
+        return state.text
 
     async def current(
         self,
@@ -158,15 +169,9 @@ class ConversationImpressions:
         now = now if now is not None else current_time()
         lock = self._locks.setdefault(stream_id, asyncio.Lock())
         async with lock:
-            state = self._states.get(stream_id)
-            if state is not None:
-                fresh = (
-                    self._store.message_count_after(stream_id, state.message_id)
-                    < IMPRESSION_MIN_NEW_MESSAGES
-                    and now - state.generated_at < IMPRESSION_TTL_MS
-                )
-                if fresh:
-                    return state.text
+            cached = self.cached(stream_id, now)
+            if cached is not None:
+                return cached
             return await self._regenerate(
                 stream_id,
                 bot_name=bot_name,
@@ -200,6 +205,9 @@ class ConversationImpressions:
 
         if self._provider is None:
             return None
+        # 请求期间到达的新消息没有出现在这份对话里，不能把它们算成已概括。
+        watermark = self._store.latest_message_id(stream_id)
+        revision = self._revision
         dialogue = _render_window(
             self._store, stream_id, self._window, bot_name, speaker_name,
         )
@@ -246,9 +254,11 @@ class ConversationImpressions:
             trace.emit('memory_impression_failed', streamId=stream_id, error='空输出')
             self._states.pop(stream_id, None)
             return None
+        if revision != self._revision:
+            return None
         self._states[stream_id] = _StreamImpression(
             generated_at=now,
-            message_id=self._store.latest_message_id(stream_id),
+            message_id=watermark,
             text=text,
         )
         trace.emit('memory_impression_refreshed', streamId=stream_id, chars=len(text))
