@@ -441,11 +441,15 @@ def test_vision_agent_returns_observation_instead_of_assumptions() -> None:
 
 def test_history_recall_distinguishes_recorded_words_from_current_feelings() -> None:
     """过去的动机需要依据，明确问原话时允许直接复述。"""
-    prompt = _build_prompt()
-    assert '别补写当时的想法、动机或情绪' in prompt
-    assert '记录里已有原话就直接用' in prompt
+    for prompt in (
+        render_tool_protocol([(1, '原话是什么')], False, (), 2, frozenset({'reply', 'recall'})),
+        render_action_protocol(['reply', 'recall'], [(1, '原话是什么')], False, cognitive_rounds=2),
+    ):
+        assert '别补写当时的想法、动机或情绪' in prompt
+        assert '记录里已有原话就直接用' in prompt
     for itemized in (False, True):
         rendered = render_replyer_protocol('回忆上次谈话', 'brief', mind='想起来了', itemized=itemized)
         instructions = rendered.instructions if itemized else rendered
         assert '可以直接复述有记录的那句' in instructions
         assert '不用破折号接一段自我评价' in instructions
+        assert '别凭现在的感受编出当时的想法' in instructions
