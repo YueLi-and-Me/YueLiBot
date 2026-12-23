@@ -179,3 +179,33 @@ async def test_recent_window_does_not_include_earlier_bystander_chat():
     assert not (await shared_group_history(transport, _EVENT, ['11111'], '13579', _AT)).lines
     event = replace(_EVENT, text='今天群里小林说了什么')
     assert (await _lookup(transport, event)).lines[0].text == '两小时前的消息'
+
+
+async def test_recent_anchor_preserves_question_and_split_answer_across_cutoff():
+    transport = _Transport()
+    transport.member['join_time'] = _AT - 7200
+    transport.messages = [
+        _line(_AT - 3800, 44444, '小雨', '另一件事'),
+        _line(_AT - 3609, 55555, '阿竹', '周末去哪里看展'),
+        _line(_AT - 3602, 13579, '月璃', '在北馆'),
+        _line(_AT - 3580, 13579, '月璃', '记得提前预约'),
+        _line(_AT - 3200, 33333, '甲', '已经换了个话题'),
+    ]
+    event = replace(_EVENT, text='你刚才在群里说预约什么')
+    result = await _lookup(transport, event)
+    assert [line.text for line in result.lines] == ['周末去哪里看展', '在北馆', '记得提前预约']
+    transport.member['join_time'] = _AT - 3605
+    result = await _lookup(transport, event)
+    assert [line.text for line in result.lines] == ['在北馆', '记得提前预约']
+    transport.messages = transport.messages[:3]
+    assert not (await shared_group_history(transport, event, ['11111'], '13579', _AT)).lines
+
+
+async def test_dense_conversation_preserves_anchor_and_limits_excerpt():
+    transport = _Transport()
+    transport.messages = [_line(_AT - 100 + i, 77777, '小周', f'第{i}条') for i in range(25)]
+    transport.messages[12] = _line(_AT - 88, 55555, '小林同学', '今天去哪儿')
+    result = await _lookup(transport)
+    assert len(result.lines) == 10
+    assert any(line.text == '今天去哪儿' for line in result.lines)
+    assert list(result.lines) == sorted(result.lines, key=lambda line: line.at)

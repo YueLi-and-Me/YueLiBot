@@ -23,6 +23,9 @@ _RECENT = re.compile(r'刚刚?|方才')
 _NUMBER = re.compile(r'(?<!\d)\d{5,12}(?!\d)')
 _NOISE = re.compile(r'群里|群聊|群中|群内|刚刚|刚才|怎么|什么|说了|对我|你们|我们|大家|有没有|是不是|记得')
 _HOUR = 3_600_000
+# 时间窗口只筛选命中点。相邻气泡超过两分钟视作另一次交谈，避免带入无关话题。
+_MAX_GAP = 120_000
+_MAX_SPAN = 10 * 60_000
 
 
 def _milliseconds(value: Any) -> int:
@@ -39,6 +42,31 @@ def _terms(text: str) -> Set[str]:
     return {word for word in tokens if word.isascii() and len(word) > 1} | {
         word[i:i + 2] for word in tokens if not word.isascii() for i in range(len(word) - 1)
     }
+
+
+def _conversation_excerpt(lines: Sequence[GroupLine], anchor: int) -> Tuple[GroupLine, ...]:
+    """从命中消息双向补齐连续对话，最多十条，不跨越长时间停顿。
+
+    输入已过群归属、入群时间和提问水位过滤。先把连续的助手气泡与前一句
+    群友发言放在一起，再按距离补两侧。不能用命中窗口截掉问题或回复上半句。
+    """
+    left = right = anchor
+    while right - left < 9:
+        earlier = left > 0 and lines[left].at - lines[left - 1].at <= _MAX_GAP
+        later = right + 1 < len(lines) and lines[right + 1].at - lines[right].at <= _MAX_GAP
+        if earlier and lines[right].at - lines[left - 1].at > _MAX_SPAN:
+            earlier = False
+        if later and lines[right + 1].at - lines[left].at > _MAX_SPAN:
+            later = False
+        if not earlier and not later:
+            break
+        if earlier and (not later or lines[left].speaker == 'bot' or (
+            lines[right + 1].speaker != 'bot' and anchor - left < right - anchor
+        )):
+            left -= 1
+        else:
+            right += 1
+    return tuple(lines[left:right + 1])
 
 
 def _lines(
@@ -99,8 +127,12 @@ async def _read_group(
         return None
     # 同一秒的先后无法确认，保守排除入群当秒和私聊提问当秒。
     window = _HOUR if _RECENT.search(query) else 24 * _HOUR
-    name, lines = _lines(entries, group, reader, bot, max(joined + 1000, end - window), end)
-    if not lines:
+    # 先按硬边界过滤，再在原来的一小时或一天窗口内挑选命中点。
+    # 补齐上下文只能使用同一页中已核验的消息，不追加跨群或向前翻页的请求。
+    start = max(joined + 1000, end - 24 * _HOUR, end - window - _MAX_SPAN)
+    name, lines = _lines(entries, group, reader, bot, start, end)
+    candidates = [i for i, line in enumerate(lines) if line.at >= end - window]
+    if not candidates:
         return None
     terms = _terms(query)
 
@@ -110,22 +142,23 @@ async def _read_group(
         by_self = line.speaker == 'reader' and bool(re.search('回我|对我|跟我|我说了', query))
         return 8 * int(by_name or by_self) + min(7, len(terms & _terms(line.text)))
 
-    weight, anchor = max((score(line), i) for i, line in enumerate(lines))
+    weight, anchor = max((score(lines[i]), i) for i in candidates)
     if not _GROUP_QUERY.search(query):
         match = _RECENT_PERSON.search(query)
         if not match:
             return None
         prefix = match[1][:2]
-        matches = [i for i, line in enumerate(lines) if line.speaker == 'member' and prefix in line.name]
+        matches = [i for i in candidates if (
+            (lines[i].speaker == 'member' and prefix in lines[i].name)
+            or (lines[i].speaker == 'bot' and prefix in lines[i].text)
+        )]
         if not matches:
             return None
         anchor = matches[-1]
         weight = 8
     if name and name in query:
         weight += 20
-    # 命中某人发言时保留下文，尤其是被拆为多个气泡的回复。时间相隔过远的闲聊不带入。
-    excerpt = tuple(line for line in lines[max(0, anchor - 4):anchor + 6]
-                    if abs(line.at - lines[anchor].at) <= 10 * 60 * 1000)
+    excerpt = _conversation_excerpt(lines, anchor)
     return weight, SharedGroupHistory(
         reader=reader, group=group, name=_NUMBER.sub('…', name), joined_at=joined, lines=excerpt,
     )
