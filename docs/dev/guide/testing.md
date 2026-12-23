@@ -1,21 +1,6 @@
 # 开发与验证
 
-调试整个应用时用 `uv run bot.py`。只改桌宠时，可以单独启动外壳并连接已经运行的后端。提交前还要按改动范围检查下方四项测试和无头启动结果。
-
-| 命令 | 作用 |
-| :--- | :--- |
-| `uv run bot.py` | 正常启动（进程入口，按桌宠开关决定要不要拉外壳） |
-| `npm run dev` | 只起桌宠外壳；连接已经在跑的后端，配合入口的 `--no-shell` 使用 |
-| `npm run dev:renderer` | 只起渲染层（浏览器里调画面，比重启 Electron 快得多） |
-| `npm run dev:webui` | 只起管理面板前端，需要后端已经在跑 |
-| `npm run build` | 生产构建 |
-| `npm run selftest` | **无头自检**，8 段断言 |
-| `npm run typecheck` | 类型检查 |
-| `npm test` | Electron 端单元测试 |
-| `uv run pytest pytests/ -q` | Python 后端测试，业务逻辑主要在这边 |
-| `npm run test:integration` | 真实拉起 Python 后端的集成测试。**手动验收项**，不在任何默认门里 |
-| `npm run sprite:*` | 生图管线，见[生图管线](../../manual/features/sprite.md) |
-| `uv run python pytests/boot_probe.py` | 端到端启动探针。拉真进程验证启动链路，**不在默认门里** |
+在主体根目录执行 `uv run bot.py` 启动后端，使用 `npm run dev` 调试管理面板。桌宠命令只在独立桌宠目录生效。
 
 ## 四条状态门
 
@@ -25,15 +10,10 @@
 | :--- | :--- | :--- |
 | Python 测试 | `uv run pytest -q` | 业务逻辑的绝大部分，1700 余条 |
 | 类型检查 | `npm run typecheck` | TypeScript 侧的类型错误 |
-| 前端测试 | `npm test` | Electron 主进程与渲染层的单元行为 |
+| 前端测试 | `npm test` | 管理面板与适配器的行为 |
 | 生产构建 | `npm run build` | 「类型过了但打包塌了」——`tsc --noEmit` 拦不住这一类 |
 
-前三条由 CI 在每次 push 与 PR 上自动执行（见 `.github/workflows/ci.yml`），
-另加一条跨语言的配置对齐校验：用 Electron 写入器导出全默认配置，与 Python schema
-逐字段比对，漂移时红。新增或退休配置字段时忘了同步两侧，只有这条门拦得住。
-
-CI 跑在 `windows-latest` 上。桌宠与协议端都在 Windows 运行，路径分隔符、文件锁与
-控制台编码的差异只在这个平台暴露；换 Linux 会让一批真实问题跑不出来。
+CI 在 windows-latest 上执行上述四项检查。桌宠对主体配置模型的兼容性检查位于独立项目，不参与主体 CI。
 
 > [!NOTE]
 > 四条门都绿也证明不了「启动之后活着」。`pytest` 测不出「startup 钩子不返回」
@@ -49,6 +29,8 @@ CI 跑在 `windows-latest` 上。桌宠与协议端都在 Windows 运行，路�
 探针通过只能说明这套临时环境可以启动。如果原来的环境仍然卡住，请比较两边的配置、插件和数据库状态。探针不会登录 QQ，也无法验证消息是否送达。实际收发按 [QQ 接入验收](../../manual/adapters/index.md#验收顺序) 操作。
 
 ## 无头自检
+
+以下是独立桌宠项目的历史自检步骤，仅在该项目根目录执行。
 
 「进程还活着」不等于「功能正常」——白窗口、preload 静默失败、素材 404 全都表现为进程正常运行。所以有一套无头自检直接问程序要证据：
 

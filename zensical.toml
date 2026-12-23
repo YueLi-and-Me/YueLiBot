@@ -77,6 +77,7 @@ nav = [
     { "管理面板" = [
       { "面板总览" = "manual/webui/index.md" },
       { "会话观察" = "manual/webui/observe.md" },
+      { "QQ 管理" = "manual/webui/qq-management.md" },
       { "用量统计" = "manual/webui/usage.md" },
       { "模型与厂商" = "manual/webui/models.md" },
       { "工具与 MCP" = "manual/webui/tools.md" },

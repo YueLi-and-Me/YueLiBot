@@ -163,7 +163,7 @@ loader 的跨文件校验（loader.py:237-335）。逐条列：
 
 ## 5. 三个写入方与对齐门
 
-同一份配置有三个写入方，各自的纪律不同：
+主体有两个写入方，旧版桌宠也可能改写配置。以下 Electron 和 config_parity 相关路径属于桌宠项目。
 
 1. **Electron 设置窗口与升级重写**（electron/main/config.ts）：手维护的
    TOML 模板，设置页保存与版本升级共用 `writeConfigDirectory` 整份重写
@@ -193,8 +193,7 @@ tomllib 抽出每个表的字段集、每个字典表的键集，与 Python sche
 差集（config_parity.py:170-217）。字典表连键集一起比——`model_tasks`
 少写一个任务槽，等同于把用户已配好的那段从模板里抹掉（planner 等槽位
 正是这样丢过的，config_parity.py:73-76 与 92-97）。这条校验挂在
-pytests/core/test_config_parity.py 里随正常测试跑，是四条状态门之外的
-跨语言补充门（见[开发与验证](../guide/testing.md)）。注意它只比
+桌宠项目的 pytests/core/test_config_parity.py 中，恢复维护前单独运行。注意它只比
 字段集与键集、不比默认值：TS 的 `DEFAULT_CONFIG` 与 bootstrap 种子表
 的取值对齐目前靠两处相互引用的注释约定（config.ts:93-96），不在门内。
 

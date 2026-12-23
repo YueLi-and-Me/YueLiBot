@@ -76,7 +76,7 @@
   （按声明拉起适配器进程）与 `src/main.py` 读取。
 - 写入端有两个：管理面板（本包，schema 驱动）与 Electron 设置窗口
   （`electron/main/config.ts`，自带写入器与版本升级记录，见
-  [electron](electron.md)）。两个写入器必须字段级一致，
+  [electron](electron.md)）。桌宠恢复维护前，在独立桌宠项目运行
   `scripts/check/config_parity.py` 守这条：任一方向出现差集即失败。
 
 ## 依赖方向

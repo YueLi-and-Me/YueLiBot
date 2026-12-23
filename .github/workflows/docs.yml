@@ -3,8 +3,7 @@
 # 为什么独立成一个工作流而不并进 ci.yml：文档站与四条门没有共享状态。用 paths 过滤后
 # 改代码不会触发文档重建，改文档也不会占用 Windows runner 的时间。
 #
-# 为什么跑在 ubuntu 而不是 windows：ci.yml 选 Windows 是因为桌宠与协议端只在 Windows 上
-# 暴露差异，文档站是纯文本构建，与平台无关，Linux runner 更便宜也更快。
+# 文档站是纯文本构建，使用 Linux runner。
 name: Docs
 
 on:

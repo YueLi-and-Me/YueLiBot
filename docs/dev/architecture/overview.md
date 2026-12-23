@@ -4,7 +4,7 @@ Python 后端负责对话、记忆、人格、日程和主动行为。启动时�
 
 业务逻辑已从 TypeScript 迁到 Python。Electron 连接运行中的后端，处理窗口、托盘、屏幕采集和键鼠活动，不负责启动或停止后端。
 
-入口文件 `bot.py` 位于仓库根目录。Python 包根 `src/` 下分别是内核、桌宠和平台适配器。桌宠外壳在 `electron/`，管理面板前端在 `webui/`。
+入口文件 `bot.py` 位于仓库根目录。Python 包根 `src/` 下分别是内核、桌宠和平台适配器。桌宠外壳已独立，源码位于 YueLiPet 项目的 `electron/`，管理面板前端在 `webui/`。
 
 ```
 bot.py              进程入口
@@ -42,17 +42,8 @@ src/                Python 包根
 
 webui/              管理面板前端（React + Vite），构建产物出到 out/webui
 
-electron/           Electron 端（TypeScript）
-  main/             主进程（持有 API Key）
-    platform/       ★ 系统调用适配层，迁移 Tauri 只需重写这里
-    python/         Python 后端的连接管理与 HTTP/WS 客户端（只连不拉）
-  preload/          最小化 IPC 桥
-  renderer/         画面（不可信内容的运行环境，无凭证）
-    character/      CharacterView 接口 + 立绘差分实现
-  shared/           两端共用的类型与 IPC 契约
-
 scripts/            check 校验 / maintain 数据维护 / eval 跑数评估
-                    / migrate 数据迁移 / sprite 生图管线
+                    / migrate 数据迁移
 ```
 
 ## 进程依赖和访问限制

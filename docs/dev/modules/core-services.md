@@ -136,7 +136,7 @@
   命令行」，进程行为由 `src/core/runtime/child_process.py` 提供；适配器可选，
   没有声明时告警跳过。
 - `src/core/services/host/desktop_shell.py`
-  按桌宠开关决定是否拉起 Electron 外壳并解析启动命令行：有开发依赖走
+  仅在桌宠开启时读取 YUELI_PET_ROOT 并验证独立项目。在桌宠目录有开发依赖走
   `npm run dev`，只有构建产物直接用本地 Electron 可执行文件，不做猜测。
   `[desktop_pet] enabled = false` 时什么都不产出——这正是无头部署形态。
 - `src/core/services/host/lifecycle.py`

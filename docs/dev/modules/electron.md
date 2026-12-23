@@ -1,5 +1,7 @@
 # electron —— 桌面外壳
 
+> 桌宠已移至独立项目 YueLiPet，暂停维护。主体的安装包和构建产物不包含桌宠。本页涉及的 Electron 源码、立绘工具及相关命令均以桌宠项目为准。
+
 Python 后端根据 `[desktop_pet] enabled` 决定是否启动 Electron，入口见 `src/core/services/host/desktop_shell.py`。Electron 只连接已有后端，不控制后端的启停。
 
 窗口、托盘、屏幕捕获、键鼠活动采集、设置和日记窗口在 Electron 中实现。对话、记忆、人格、日程与模型调用都由 Python 处理。

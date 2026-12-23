@@ -1,28 +1,10 @@
 # 桌面桌宠
 
-启用 Windows 桌宠后，月璃会出现在桌面上。可以拖动立绘、开启鼠标穿透，也可以从系统托盘暂时隐藏她。
+桌宠已移至独立项目 YueLiPet，暂停维护。主体的安装包和构建产物不包含桌宠。
 
-**前置**：后端已经跑通（[第一次启动与配置](first-run.md)），
-且项目**不在 C 盘**——外壳会拒绝把运行时文件写进系统盘。
-Windows 10 / 11 上的桌宠默认关闭。启用前需要先安装前端依赖。
+仅使用 QQ 和管理面板时，保持桌宠开关关闭即可。以下说明供保留独立桌宠项目的用户使用。
 
-## 安装 Node 依赖并构建
-
-在项目根用 PowerShell 分别执行：
-
-```powershell
-node --version
-npm --version
-npm ci
-npm run build
-```
-
-锁文件中的 Vite 与 electron-vite 要求 Node `^20.19.0 || >=22.12.0`；
-用 22.12.0 或更新的 22 系列最省事（Node 没装的话见[下载与安装](install.md)）。
-`npm ci` 按锁文件安装，失败时先处理终端给出的版本、下载或原生依赖错误。
-构建成功后应有 `out/main/index.js`、`out/renderer/` 和 `out/webui/index.html`。
-脚本与依赖见 [package.json](https://github.com/YueLi-and-Me/YueLiBot/blob/main/package.json)、[package-lock.json](https://github.com/YueLi-and-Me/YueLiBot/blob/main/package-lock.json)。
-面板与外壳产物各有用途，复制面板目录不会同时安装桌宠。
+桌宠仅用于 Windows 10 / 11。请将主体和运行数据置于 C 盘以外，先备份配置并确认双方版本兼容。在桌宠目录运行 npm ci 安装依赖。下文假设两个项目位于同一父目录。
 
 ## 开启与启动
 
@@ -33,9 +15,10 @@ npm run build
 enabled = true
 ```
 
-保存后从 PowerShell 运行：
+保存后在主体根目录通过 PowerShell 运行：
 
 ```powershell
+$env:YUELI_PET_ROOT = (Resolve-Path ../YueLiPet).Path
 uv run bot.py
 ```
 
@@ -45,6 +28,8 @@ uv run bot.py
 切换桌宠总开关需要重启应用。
 
 ## 外壳启动方式的选择条件
+
+后端只在 YUELI_PET_ROOT 指定的桌宠项目中检查以下条件。
 
 | 本地条件，按优先级判断 | 实际启动方式 |
 | :--- | :--- |
@@ -58,7 +43,7 @@ uv run bot.py
 缺 npm、Electron 或入口文件时，后端报告问题并继续提供 QQ 与面板服务。
 
 需要独立启动外壳时，在一个终端运行 `uv run bot.py --no-shell`，
-另一个终端在同一项目运行 `npm run dev`。
+另一个终端在桌宠项目运行 `npm run dev`。
 后端使用自定义数据或配置目录时，手动外壳也要使用相同目录。
 由 Python 启动时，这些路径会自动传给外壳。
 

@@ -1,8 +1,8 @@
-# scripts —— 校验、维护、评估、迁移与生图
+# scripts —— 校验、维护、评估与迁移
 
-执行脚本前先确认它会写入哪个数据库。`maintain` 会修改运行库，执行前请备份。`migrate` 只读源库，写入目标库。`check` 和 `eval` 只读，`sprite` 不访问运行库。
+执行脚本前先确认它会写入哪个数据库。`maintain` 会修改运行库，执行前请备份。`migrate` 只读源库，写入目标库。`check` 和 `eval` 只读。
 
-这五组脚本可以导入 `src/` 的业务包。业务包不依赖脚本。
+这四组脚本可以导入 `src/` 的业务包。业务包不依赖脚本。
 
 ## check —— 只读校验
 
@@ -11,13 +11,8 @@
 - `scripts/check/self_check.py`
   运行时健康检查的命令行入口，与启动路径共用
   `src/core/runtime/self_check.py` 的实现。
-- `scripts/check/config_parity.py`
-  配置写入器对齐校验：用 Electron 写入器把全默认配置写进临时目录，与
-  `src/core/config/schema.py` 各文档模型做字段级差集，任一方向差集非空即
-  失败。这条防线源于一次真实漂移——schema 加了字段而模板没跟上，整份重写
-  静默毁掉约 30 个字段。
-- `scripts/check/config_defaults.ts`
-  供上一条调用的辅助：把 Electron 写入器的全默认配置导出到指定目录。
+
+桌宠写入器和配置对齐脚本已移至桌宠项目。
 
 ## eval —— 只读跑数
 
@@ -95,55 +90,13 @@
 
 ## sprite —— 生图管线
 
-从参考图跑出整套角色立绘差分素材的独立工具链，不碰运行库；完整流程、配置
-与命令传参约定见 `scripts/sprite/README.md`。素材产物的运行时消费方是
-`electron/renderer/character/`，共享类型在 `electron/shared/sprite-manifest.ts`。
-
-- `scripts/sprite/config.ts`
-  表情清单与生成指令模板：表情 id、中文展示名、生成描述、Live2D 映射与
-  别名集中于此；生成脚本与渲染层共享同一组标识，保证同一表情在不同渲染
-  实现中语义一致。
-- `scripts/sprite/paths.ts`
-  统一解析工作目录、输入文件与输出清单路径，避免各脚本把中间产物写散。
-- `scripts/sprite/base.ts`
-  底图生成与定稿：支持多参考图生成候选、单独选择定稿；底图构图决定角色
-  一致性上限。
-- `scripts/sprite/gen.ts`
-  批量生成表情差分：并发受限、429 重试、state.json 断点续跑，预览复核
-  清单里的问题会作为强化指令再次提交。
-- `scripts/sprite/process.ts`
-  后处理：抠图去背景、按主体包围盒统一缩放与锚点、像素差异定位眼睛与嘴部、
-  表情脸部合成到底图并产出 manifest。对齐是关键——不校正生成偏移，运行时
-  切表情会跳动。
-- `scripts/sprite/consistency.ts`
-  一致性检查：量化两张图之间的位移、缩放与局部像素差异，分区域报告，让
-  「自动对齐可修复的偏差」不被误判为素材质量问题。
-- `scripts/sprite/preview.ts`
-  本机预览服务：展示素材、比较差异、维护审核清单（重生成项的来源）。
-- `scripts/sprite/manifest.ts`
-  素材清单的读写：登记底图、表情与动作文件，渲染层用同一份 JSON 定位资源。
-- `scripts/sprite/diagnose.ts`
-  生图接口诊断：代理、Key、模型可用性三步分层报告，区分网络、认证与模型
-  问题。
-- `scripts/sprite/fixture.ts`
-  生成本地合成素材，不调外部 API 即可验证后处理链路。
-- `scripts/sprite/test.ts`
-  冒烟测试：Key、网络、模型、出图四件事，失败给人话诊断。
-- `scripts/sprite/providers/types.ts` / `scripts/sprite/providers/http.ts` /
-  `scripts/sprite/providers/image.ts` / `scripts/sprite/providers/proxy.ts`
-  供应商层的公共件：统一输入输出与错误分类接口、HTTP 状态分类与有限重试、
-  图像格式归一化（统一 PNG）、全局代理安装。
-- `scripts/sprite/providers/gemini.ts` / `scripts/sprite/providers/seedream.ts` /
-  `scripts/sprite/providers/index.ts`
-  两个图像供应商适配（各自负责请求形态与响应解析，不自动重试）与按环境
-  变量组装具体供应商的工厂函数。
+立绘生成和处理工具已移至独立桌宠项目，使用方法见该项目的 scripts/sprite/README.md。
 
 ## 依赖方向
 
-- 五个分组都单向依赖 `src/`：`check` 用 `config` 与 `runtime`，`eval` 用
+- 四个分组都单向依赖 `src/`：`check` 用 `config` 与 `runtime`，`eval` 用
   `memory`、`observe`、`services` 与 `llm_models`，`maintain` 用 `memory`
-  与 `services/media`，`migrate` 用 `memory.store`，`sprite` 只依赖
-  `electron/shared` 的类型而不进 Python 侧。反向依赖不存在。
+  与 `services/media`，`migrate` 用 `memory.store`。反向依赖不存在。
 - `maintain` 与 `migrate` 的写库纪律不同：前者写运行库且先备份，后者只写
   指定的目标库、源库以只读 URI 打开。除 `profile_trust_acceptance` 与
   `retrieval_eval_round2`（各自注明）外，`eval` 全组不调模型。

@@ -2,7 +2,7 @@
 
 安装前请准备 Windows 10 / 11 或 Linux、至少 3 GB 可用空间和模型厂商的 API Key。详细版本见[环境要求](requirements.md)。
 
-如果要用 Windows 桌宠，请将项目放在 C 盘以外的目录。桌面外壳会拒绝向系统盘写入运行时文件。
+桌宠已移至独立项目 YueLiPet，暂停维护。主体的安装包和构建产物不包含桌宠。
 
 ## 安装 uv
 
@@ -24,7 +24,7 @@ uv 会下载项目所需的 Python 版本并安装依赖。
 
 ## 安装 Node.js
 
-管理面板与桌宠要用 Node.js 22 以上构建一次。
+管理面板要用 Node.js 22.12 或更高版本构建一次。
 到 [nodejs.org](https://nodejs.org/zh-cn) 下载 LTS 版，或执行 `winget install OpenJS.NodeJS.LTS`。
 
 ## 克隆仓库
@@ -42,7 +42,7 @@ cd YueLiBot
 ```bash
 uv sync         # 后端依赖
 npm ci          # 前端依赖
-npm run build   # 构建管理面板与桌宠，产物在 out/
+npm run build   # 构建管理面板，产物在 out/webui/
 ```
 
 ## 第一次启动
