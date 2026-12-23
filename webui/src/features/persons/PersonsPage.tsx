@@ -16,7 +16,7 @@ import { Pane, PaneEmpty, PaneFooter, PaneHeader, PaneTitle, Panes, ScrollArea }
 import { ErrorText, Input, Loading, Pager, SegmentedTabs, cn } from '@/components/ui'
 import { usePersons } from '@/hooks/use-persons'
 import { dateTime, fixed } from '@/lib/format'
-import type { PersonSummary } from '../../../../electron/shared/ipc.ts'
+import type { PersonSummary } from '../../lib/api-types.ts'
 import { PersonAvatar } from './PersonAvatar'
 import { PersonProfilePane } from './PersonProfilePane'
 

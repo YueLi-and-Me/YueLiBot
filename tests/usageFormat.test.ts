@@ -4,7 +4,6 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { tomlPrice } from '../electron/main/config.ts'
 import { priceFormProblem, type PriceFields } from '../webui/src/features/models/price-form.ts'
 import {
   BACKGROUND_STREAM_LABEL,
@@ -226,16 +225,5 @@ describe('分时段价格表单校验', () => {
     expect(priceFormProblem({ ...base, price_in: -1 })).toContain('不小于 0')
     expect(priceFormProblem({ ...base, cache_price_in: Number.NaN })).toContain('缓存命中价')
     expect(priceFormProblem({ ...base, cache_price_in: 0 })).toBeNull()
-  })
-})
-
-describe('Electron 写入器的单价写法', () => {
-  it('统一写成定点小数，与 Python 写入器同口径', () => {
-    expect(tomlPrice(0)).toBe('0.0')
-    expect(tomlPrice(2)).toBe('2.0')
-    expect(tomlPrice(0.5)).toBe('0.5')
-    expect(tomlPrice(0.00005)).toBe('0.00005')
-    expect(tomlPrice(5e-7)).toBe('0.0000005')
-    expect(tomlPrice(1e21)).toBe('1000000000000000000000.0')
   })
 })

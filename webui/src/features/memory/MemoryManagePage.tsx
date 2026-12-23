@@ -40,7 +40,7 @@ import {
 } from '@/hooks/use-memory-manage'
 import { usePersons } from '@/hooks/use-persons'
 import { dateTime } from '@/lib/format'
-import type { PersonSummary } from '../../../../electron/shared/ipc.ts'
+import type { PersonSummary } from '../../lib/api-types.ts'
 
 /** 页面分区。 */
 type Section = 'facts' | 'conflicts' | 'operations'

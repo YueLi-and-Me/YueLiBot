@@ -1,6 +1,6 @@
 """正则规则的配置模型与版本升级补键。
 
-对应任务书 ★1（校验）与 ★10（升级器补键与 Electron 写入器）。
+对应任务书 ★1（校验）与 ★10（升级器补键）。
 校验失败的信息必须指明第几条与原因：WebUI 保存失败时页面显示的就是这段文字。
 """
 
@@ -9,12 +9,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict
 
-import shutil
-import subprocess
-import tomllib
-
 from pydantic import ValidationError
+
 import pytest
+import tomllib
 
 from pytests.conftest import render_loadable_config
 from src.core.config.loader import load_config, read_config, reset_config
@@ -28,7 +26,6 @@ from src.core.config.schema import (
 )
 from src.core.config.upgrade import upgrade_config_directory
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 _DOCUMENTS = {
     'providers.toml': ProviderCatalog,
     'models.toml': ModelCatalog,
@@ -208,23 +205,3 @@ class TestUpgrade:
         assert bot_diff.version_from == '1.6.0'
         assert '新增 personality.regex_rules = []' in capsys.readouterr().out
         assert load_config(directory).personality.regex_rules == []
-
-
-def test_electron_writer_emits_regex_rules(tmp_path: Path) -> None:
-    """★10：Electron 写入器的默认配置带 personality.regex_rules，与 Python 侧对账。"""
-
-    npx = shutil.which('npx')
-    assert npx is not None, '未找到 npx，先在仓库根目录执行 npm install'
-    result = subprocess.run(
-        [npx, 'tsx', 'scripts/check/config_defaults.ts', str(tmp_path)],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        encoding='utf-8',
-        errors='replace',
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-    raw = tomllib.loads((tmp_path / 'bot.toml').read_text(encoding='utf-8'))
-    assert raw['inner']['version'] == CONFIG_VERSION
-    assert raw['personality']['regex_rules'] == []

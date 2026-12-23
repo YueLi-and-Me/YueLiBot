@@ -1,15 +1,13 @@
 /**
- * 分时段单价的时刻解析与校验，Electron 配置读取与 WebUI 模型表单共用。
+ * 分时段单价的时刻解析与校验，用于模型表单。
  *
  * 口径与 Python 侧 `src/core/config/schema.py` 的 `PricePeriodConfig` 和
  * `ModelDefinitionConfig._validate_price_periods` 一致：时刻为两位小时、两位分钟的
  * `HH:MM`；区间含开始、不含结束；结束早于开始表示跨午夜；开始等于结束与时段重叠
  * 都是错误。报错文本带模型名，措辞与 Python 加载期报错相同，用户在哪一侧看到的
  * 都是同一句话。
- *
- * 只依赖类型定义，不引用 Node 或 DOM 接口，因此两侧都能直接导入。
  */
-import type { PricePeriodConfig } from './ipc.ts'
+import type { PricePeriodConfig } from './api-types.ts'
 
 /** 24 小时制两位小时与两位分钟，不接受 24:00 与单位数小时。 */
 const CLOCK_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/

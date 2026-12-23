@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { apiFetch, UnauthorizedError } from '@/lib/api'
 import { record } from '@/lib/format'
-import type { TraceEntry } from '../../../electron/shared/ipc.ts'
+import type { TraceEntry } from '../lib/api-types.ts'
 import { useAuth } from './use-auth'
 
 /** 事件账本在内存中保留的最大事件条数。 */

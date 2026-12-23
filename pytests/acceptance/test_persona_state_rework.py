@@ -668,7 +668,7 @@ def test_webui_and_ipc_consume_backend_status_and_mood_contract() -> None:
     snapshot_sections = (
         PROJECT_ROOT / 'webui/src/features/observe/SnapshotSections.tsx'
     ).read_text(encoding='utf-8')
-    ipc = (PROJECT_ROOT / 'electron/shared/ipc.ts').read_text(encoding='utf-8')
+    ipc = (PROJECT_ROOT / 'webui/src/lib/api-types.ts').read_text(encoding='utf-8')
 
     assert 'payload.selfState.statusLabel' in status_strip
     assert 'const sleepLabel' not in status_strip

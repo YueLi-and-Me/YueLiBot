@@ -14,10 +14,11 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any, Dict, List, Tuple
 import json
+import os
 import platform
 import re
 import sqlite3
@@ -122,12 +123,12 @@ def _display_date(value: date) -> str:
     return f'{value.year}.{value.month}.{value.day}'
 
 
-def handle_version(db_path: Path, config_dir: Path, repo_dir: Path = PROJECT_ROOT) -> str:
+def handle_version(db_path: Path, config_dir: Path, repo_dir: Path | None = None) -> str:
     """处理 /version 命令，把运行时版本要素合并为一条消息。
 
     :param db_path: 主体 SQLite 数据库路径，读取其 ``user_version``。
     :param config_dir: 主体配置目录，读取当前适配器声明。
-    :param repo_dir: 仓库根，用于定位 package.json 与 node_modules。
+    :param repo_dir: 独立桌宠根目录，默认读取 YUELI_PET_ROOT。
     :return: 两行中文文本；个别字段读取失败时以「不可用」占位，不抛异常。
 
     每个字段都来自运行时读取的真实来源：应用版本来自 :data:`APP_VERSION`，
@@ -138,10 +139,15 @@ def handle_version(db_path: Path, config_dir: Path, repo_dir: Path = PROJECT_ROO
         f'月璃版本 {APP_VERSION}；配置格式 {CONFIG_VERSION}；'
         f'数据库 {_read_user_version_text(db_path)}'
     )
+    if repo_dir is None:
+        pet_root = os.environ.get('YUELI_PET_ROOT', '').strip()
+        if pet_root:
+            repo_dir = Path(pet_root).resolve()
+    electron = _read_electron_version_text(repo_dir) if repo_dir is not None else '未配置'
     second_line = (
         f'系统 {_read_system_text()}；'
         f'Python {platform.python_version()}；'
-        f'Electron {_read_electron_version_text(repo_dir)}；'
+        f'Electron {electron}；'
         f'适配器 {_read_adapter_text(config_dir)}'
     )
     return f'{first_line}\n{second_line}'

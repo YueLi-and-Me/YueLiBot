@@ -5,7 +5,7 @@
  * 中文时长、时间戳、发送者标签等展示文本的格式化；被 features 下全部业务
  * 组件依赖。逻辑移植自旧版渲染入口，行为保持一致。
  */
-import type { ObservabilityStream, TraceEntry } from '../../../electron/shared/ipc.ts'
+import type { ObservabilityStream, TraceEntry } from './api-types.ts'
 
 /** 事件协议名与观察面板中文名称；协议值保留英文，仅展示时查表。 */
 const TRACE_KIND_LABELS: Record<string, string> = {
@@ -508,6 +508,64 @@ export function toolArgumentsLabel(value: unknown): string {
 }
 
 /**
+ * 递归省略内联 base64 媒体数据，防止历史未脱敏记录将数万字符的原图直接塞进终端视图。
+ *
+ * @param value 任意 JSON 值。
+ * @returns 脱敏后的副本；标量与普通链接保持原样。
+ */
+function redactInlineMedia(value: unknown): unknown {
+  if (typeof value === 'string') {
+    if (value.startsWith('data:image/')) return '[图片数据已省略]'
+    if (value.startsWith('data:') && value.includes(';base64,')) return '[媒体数据已省略]'
+    return value
+  }
+  if (Array.isArray(value)) return value.map(redactInlineMedia)
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, redactInlineMedia(item)]),
+    )
+  }
+  return value
+}
+
+/**
+ * 将单块消息内容转换为可读字符串。
+ *
+ * @param part 多模态消息中的单个内容块或任意值。
+ * @returns `type: "text"` 块返回原始正文以保留换行，其余结构化块脱敏后序列化为 JSON。
+ */
+function formatContentBlock(part: unknown): string {
+  if (part === null || part === undefined) return ''
+  if (typeof part === 'string') return redactInlineMedia(part) as string
+  if (typeof part === 'number' || typeof part === 'boolean') return String(part)
+  if (typeof part === 'object' && !Array.isArray(part)) {
+    const block = record(part)
+    if (block.type === 'text' && typeof block.text === 'string') {
+      return redactInlineMedia(block.text) as string
+    }
+  }
+  return JSON.stringify(redactInlineMedia(part))
+}
+
+/**
+ * 将单条 LLM 消息的 content 字段安全收窄为可渲染纯文本。
+ *
+ * @param content 字符串、多模态内容块数组（如 `{ type: 'text', text }` 与 `image_url`）、对象或空值。
+ * @returns 适合放入 `<pre>` 直接渲染的字符串，确保不会向 React 传递对象子节点。
+ */
+export function formatMessageContent(content: unknown): string {
+  if (content === null || content === undefined) return ''
+  if (typeof content === 'string') return redactInlineMedia(content) as string
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => formatContentBlock(part).replace(/\n$/, ''))
+      .filter((segment) => segment.length > 0)
+      .join('\n')
+  }
+  return formatContentBlock(content)
+}
+
+/**
  * 将追踪事件中的消息数组格式化为按角色分段的纯文本。
  *
  * @param messages LLM 消息数组或未知值。
@@ -517,8 +575,7 @@ export function formatMessages(messages: unknown): string {
   if (!Array.isArray(messages)) return String(messages ?? '')
   return messages.map((item) => {
     const entry = record(item)
-    const content = entry.content
-    const contentText = typeof content === 'string' ? content : JSON.stringify(content)
+    const contentText = formatMessageContent(entry.content)
     return `【${displayValue(entry.role)}】\n${contentText}`
   }).join('\n\n')
 }

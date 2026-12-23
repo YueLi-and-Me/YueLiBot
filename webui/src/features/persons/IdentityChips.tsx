@@ -8,7 +8,7 @@
 import { Fragment } from 'react'
 
 import { Chip } from '@/components/ui'
-import type { GroupMembership, PersonIdentity } from '../../../../electron/shared/ipc.ts'
+import type { GroupMembership, PersonIdentity } from '../../lib/api-types.ts'
 
 interface IdentityChipsProps {
   /** 人物已绑定的平台身份。 */

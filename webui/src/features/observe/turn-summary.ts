@@ -1,6 +1,6 @@
 /** 按会话和处理 ID 归并事件。处理编号由整个服务共享，只用于定位，不能作为会话轮数。 */
 import { record } from '../../lib/format'
-import type { TraceEntry } from '../../../../electron/shared/ipc.ts'
+import type { TraceEntry } from '../../lib/api-types.ts'
 
 /** 一轮对话的终局阶段：一轮正常对话恰好到达其中之一次。 */
 const TERMINAL_STAGES = new Set(['replied', 'gated', 'failed'])

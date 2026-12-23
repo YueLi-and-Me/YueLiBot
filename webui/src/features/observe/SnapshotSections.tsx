@@ -20,7 +20,7 @@ import { Link } from 'react-router'
 
 import { Card, CardBody, Chip, Metric, Pager, Progress, SectionHeading, cn } from '@/components/ui'
 import { dateTime, displayValue, fixed, numeric, qqSenderLabel, record, text } from '@/lib/format'
-import type { ObservabilityPayload } from '../../../../electron/shared/ipc.ts'
+import type { ObservabilityPayload } from '../../lib/api-types.ts'
 
 /** 活动时间线每页条数。 */
 const TIMELINE_PAGE_SIZE = 6

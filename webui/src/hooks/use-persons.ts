@@ -8,7 +8,7 @@
 import { useEffect, useState } from 'react'
 
 import { apiFetch, NotFoundError, UnauthorizedError } from '@/lib/api'
-import type { PersonProfile, PersonsPayload, PersonSummary } from '../../../electron/shared/ipc.ts'
+import type { PersonProfile, PersonsPayload, PersonSummary } from '../lib/api-types.ts'
 import { useAuth } from './use-auth'
 
 /** usePersons 返回的人物列表状态。 */

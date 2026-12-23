@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { TraceEntry } from '../electron/shared/ipc'
+import type { TraceEntry } from '../webui/src/lib/api-types'
 import { describeTurn, groupTurns, summarizeTurns } from '../webui/src/features/observe/turn-summary'
 
 function event(kind: string, fields: Partial<TraceEntry> = {}): TraceEntry {

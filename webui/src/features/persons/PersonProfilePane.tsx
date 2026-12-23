@@ -14,7 +14,7 @@ import { PaneEmpty, PaneHeader, PaneTitle, ScrollArea } from '@/components/layou
 import { Card, CardBody, Chip, Empty, ErrorText, FlatCards, Loading, Progress, SectionHeading, cn } from '@/components/ui'
 import { usePersonProfile } from '@/hooks/use-persons'
 import { dateTime, fixed, streamLabel } from '@/lib/format'
-import type { ObservabilityFact, PersonProfile } from '../../../../electron/shared/ipc.ts'
+import type { ObservabilityFact, PersonProfile } from '../../lib/api-types.ts'
 import { IdentityChips } from './IdentityChips'
 import { PersonAvatar } from './PersonAvatar'
 

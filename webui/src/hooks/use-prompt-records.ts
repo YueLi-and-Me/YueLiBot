@@ -42,20 +42,26 @@ export interface PromptRecordSummary {
 export interface PromptRecordDetail {
   at?: string
   task?: string
-  stage?: string
-  streamId?: number
-  turnId?: number
+  stage?: string | null
+  streamId?: number | null
+  turnId?: number | null
   model?: { name?: string; provider?: string; candidate?: unknown }
   timing?: { firstTokenMs?: number | null; totalMs?: number }
   usage?: RecordUsage | null
   request?: {
-    messages?: { role?: string; content?: string }[]
+    /**
+     * 消息正文在纯文本调用中为字符串，在视觉/视频等多模态调用中为内容块数组
+     * （如 `{ type: 'text', text }` 与 `{ type: 'image_url', image_url }`），
+     * 工具调用轮次还可能为 `null`。声明为 `unknown` 强制渲染层经格式化函数收窄，
+     * 避免把对象块直接作为 React 子节点渲染而触发 Error #31。
+     */
+    messages?: { role?: string; content?: unknown }[]
     temperature?: number | null
     maxTokens?: number | null
   }
-  response?: { text?: string; reasoning?: string; chunks?: number }
+  response?: { text?: unknown; reasoning?: unknown; toolCalls?: unknown[] | null; chunks?: number }
   attempts?: unknown[]
-  error?: { type?: string; message?: string } | null
+  error?: { type?: string; message?: unknown } | null
 }
 
 /** usePromptRecords 返回的面板状态与操作。 */

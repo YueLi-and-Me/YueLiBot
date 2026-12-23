@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { apiFetch, apiMutate, UnauthorizedError } from '@/lib/api'
-import type { PricePeriodConfig } from '../../../electron/shared/ipc.ts'
+import type { PricePeriodConfig } from '../lib/api-types.ts'
 import { useAuth } from './use-auth'
 
 /** 厂商连接配置，api_key 仅用于保存，读取时为空字符串。 */

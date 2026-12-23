@@ -56,7 +56,7 @@ import {
   type TaskConfig,
 } from '@/hooks/use-model-config'
 import { TASK_LABELS, TASK_NAMES, taskLabel } from '@/lib/model-tasks'
-import type { PricePeriodConfig } from '../../../../electron/shared/ipc.ts'
+import type { PricePeriodConfig } from '../../lib/api-types.ts'
 import { emptyPricePeriod, parseOptionalPrice, priceFormProblem } from './price-form'
 
 // 生成参数（温度、token 上限）覆盖后端 GenerationConfig 里的每一档任务。

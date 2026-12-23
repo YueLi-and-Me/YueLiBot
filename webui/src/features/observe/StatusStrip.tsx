@@ -10,7 +10,7 @@ import type { ReactNode } from 'react'
 
 import { cn } from '@/components/ui'
 import { displayValue, fixed, numeric, qqSenderLabel, record } from '@/lib/format'
-import type { ObservabilityPayload } from '../../../../electron/shared/ipc.ts'
+import type { ObservabilityPayload } from '../../lib/api-types.ts'
 
 /** 单张状态卡的数据结构。 */
 interface StatusItem {

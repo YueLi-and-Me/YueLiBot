@@ -28,7 +28,7 @@ import {
   traceSenderLabel,
   traceSourceLabel,
 } from '@/lib/format'
-import type { TraceEntry } from '../../../../electron/shared/ipc.ts'
+import type { TraceEntry } from '../../lib/api-types.ts'
 import { describeTurn, groupTurns, mergeTurnEntries, summarizeTurns } from './turn-summary'
 
 /** 事件类型过滤选项：协议值保持稳定，界面仅显示中文名。 */

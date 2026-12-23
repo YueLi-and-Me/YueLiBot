@@ -2,11 +2,11 @@
  * 模型编辑表单里单价、缓存命中价与分时段价格的纯函数：空时段模板、可留空单价的
  * 解析与提交前校验。
  *
- * 时段规则（时刻格式、开始等于结束、重叠）与 Python 加载器、Electron 读取器共用
- * `electron/shared/price-periods.ts`，表单在保存前就给出与启动期相同的报错。
+ * 时段规则（时刻格式、开始等于结束、重叠）在管理面板内统一由
+ * `webui/src/lib/price-periods.ts` 校验，表单在保存前就给出与启动期相同的报错。
  */
-import type { PricePeriodConfig } from '../../../../electron/shared/ipc.ts'
-import { pricePeriodProblem } from '../../../../electron/shared/price-periods.ts'
+import type { PricePeriodConfig } from '../../lib/api-types.ts'
+import { pricePeriodProblem } from '../../lib/price-periods.ts'
 
 /** 新增时段的初始值：夜间 00:00～08:00，单价待填。 */
 export function emptyPricePeriod(): PricePeriodConfig {

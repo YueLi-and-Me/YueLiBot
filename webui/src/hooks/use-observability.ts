@@ -13,7 +13,7 @@ import type {
   ObservabilityPayload,
   ObservabilityStream,
   ObservabilityStreamsPayload,
-} from '../../../electron/shared/ipc.ts'
+} from '../lib/api-types.ts'
 import { useAuth } from './use-auth'
 
 /** 快照自动刷新间隔，单位毫秒。 */

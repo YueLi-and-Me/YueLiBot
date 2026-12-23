@@ -5,7 +5,7 @@
 WebUI 与 QQ 适配器照常运行——这正是无头部署所需要的形态，服务器上不该为了拉起一个
 Python 子进程而先装一套图形环境。
 
-外壳的启动形态有两种，按仓库里实际存在的东西判定，不做猜测：
+外壳的启动形态有两种，仅在 YUELI_PET_ROOT 指定的独立项目里解析：
 
 - 开发外壳：``node_modules/electron-vite`` 在场时走 ``npm run dev``，源码改动即时生效。
 - 构建外壳：只有构建产物 ``out/main/index.js`` 时，直接用本地 Electron 可执行文件。
@@ -19,6 +19,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, List
 
+import json
+import os
 import shutil
 import sys
 
@@ -82,7 +84,7 @@ def build_desktop_shell_process(
     """按桌宠开关组装桌面外壳子进程；关闭时返回 ``None``。
 
     :param enabled: ``bot.toml`` 的 ``[desktop_pet] enabled``。
-    :param project_root: 仓库根目录，作为外壳的工作目录与应用目录。
+    :param project_root: 主体根目录，用于定位配置和后端。
     :param data_dir: 后端实际使用的数据目录，注入给外壳以避免两侧各自推导。
     :param config_dir: 后端实际使用的配置目录，注入理由同上。
     :return: 可启动的 ``ChildProcess``；桌宠关闭时返回 ``None``。
@@ -96,12 +98,24 @@ def build_desktop_shell_process(
         )
         return None
 
-    command = resolve_shell_command(project_root)
+    # 主体的 npm run dev 启动管理面板，旧安装残留的 Electron 依赖不能作为桌宠标记。
+    configured_root = os.environ.get('YUELI_PET_ROOT', '').strip()
+    if not configured_root:
+        raise RuntimeError('桌宠已独立，请设置 YUELI_PET_ROOT 指向桌宠项目，或关闭 [desktop_pet] enabled。')
+    pet_root = Path(configured_root).resolve()
+    try:
+        manifest = json.loads((pet_root / 'package.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f'无法读取 YUELI_PET_ROOT 下的 package.json：{exc}') from exc
+    if not isinstance(manifest, dict) or manifest.get('name') != 'yueli-pet':
+        raise RuntimeError(f'YUELI_PET_ROOT 未指向月璃桌宠项目：{pet_root}')
+
+    command = resolve_shell_command(pet_root)
     env: Dict[str, str] = {
         # 两侧各自推导目录会在后端用了自定义 --data-dir / --config-path 时分叉：
         # 数据目录分叉出两个 memory.db（双方都「工作正常」，只是记忆对不上），
         # 配置目录分叉则让 [desktop_pet] enabled 各读一份。这里由后端单向注入。
-        'YUELI_PROJECT_ROOT': str(project_root),
+        'YUELI_PROJECT_ROOT': str(project_root.resolve()),
         'YUELI_DATA_DIR': str(data_dir.resolve()),
         'YUELI_CONFIG_DIR': str(config_dir.resolve()),
         # 告诉外壳它是被后端拉起的：托盘的「退出」因此代表退出整个应用，
@@ -113,7 +127,7 @@ def build_desktop_shell_process(
         name='desktop_shell',
         tag='shell',
         argv=command,
-        cwd=project_root,
+        cwd=pet_root,
         env=env,
     )
 

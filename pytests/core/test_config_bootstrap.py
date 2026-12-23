@@ -198,13 +198,6 @@ def test_全新安装不生成开发者命令段(tmp_path: Path, adapters_root: 
     assert 'developer' not in features
 
 
-def test_默认适配器与外壳侧常量一致() -> None:
-    """两侧各写一份字面量，改了一处就会出现「桌宠与主体读不同适配器」。"""
-    source = (_PROJECT_ROOT / 'electron' / 'main' / 'config.ts').read_text(encoding='utf-8')
-
-    assert f"DEFAULT_ADAPTER_PLUGIN = '{DEFAULT_ADAPTER_PLUGIN}'" in source
-
-
 def test_种子展开覆盖嵌套子模型() -> None:
     """子模型没有默认值时要递归展开，而不是留下一个缺失的段。"""
     document = _default_document(FeatureDocument, {'inner': {'version': CONFIG_VERSION}})

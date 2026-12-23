@@ -25,6 +25,7 @@ import {
 import { usePromptRecords } from '@/hooks/use-prompt-records'
 import type { PromptRecordSummary } from '@/hooks/use-prompt-records'
 import { formatTokens } from '@/features/usage/usage-format'
+import { formatMessageContent, optionalText, text } from '@/lib/format'
 
 /** 调用记录每页条数。 */
 const RECORDS_PAGE_SIZE = 10
@@ -123,17 +124,17 @@ export function PromptRecordPanel({ enabled }: { enabled: boolean }) {
               >
                 <span className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                    {summary.at ?? '—'}
+                    {text(summary.at)}
                   </span>
                   <span className="text-sm">{summaryTitle(summary)}</span>
-                  {summary.errorType ? (
+                  {optionalText(summary.errorType) ? (
                     <span className="rounded-full bg-destructive-soft px-2 py-0.5 text-xs font-medium text-destructive">
-                      {summary.errorType}
+                      {text(summary.errorType)}
                     </span>
                   ) : null}
                 </span>
                 <span className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground tabular-nums">
-                  <span>{summary.model ?? '—'}</span>
+                  <span>{text(summary.model)}</span>
                   <span>首字 {seconds(summary.firstTokenMs)}</span>
                   <span>共 {seconds(summary.totalMs)}</span>
                   <span>{summary.textLength} 字</span>
@@ -152,8 +153,8 @@ export function PromptRecordPanel({ enabled }: { enabled: boolean }) {
                   ) : (
                     <>
                       <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-                        <Chip label="厂商" value={detail.model?.provider ?? '—'} />
-                        <Chip label="阶段" value={detail.stage ?? '—'} />
+                        <Chip label="厂商" value={text(detail.model?.provider)} />
+                        <Chip label="阶段" value={text(detail.stage)} />
                         <Chip label="温度" value={String(detail.request?.temperature ?? '—')} />
                         <Chip label="上限" value={String(detail.request?.maxTokens ?? '—')} />
                         <Chip label="分片" value={String(detail.response?.chunks ?? 0)} />
@@ -174,20 +175,20 @@ export function PromptRecordPanel({ enabled }: { enabled: boolean }) {
                             className="overflow-hidden rounded-lg border border-terminal-border bg-terminal"
                           >
                             <p className="border-b border-terminal-border px-3 py-1.5 font-mono text-xs text-terminal-foreground/60">
-                              {message.role}
+                              {text(message.role)}
                             </p>
                             <pre className="max-h-72 overflow-auto px-3 py-2 font-mono text-xs whitespace-pre-wrap break-words text-terminal-foreground">
-                              {message.content}
+                              {formatMessageContent(message.content) || '（空）'}
                             </pre>
                           </div>
                         ))}
                       </div>
 
-                      {detail.response?.reasoning ? (
+                      {formatMessageContent(detail.response?.reasoning) ? (
                         <div className="flex flex-col gap-1">
                           <p className="text-xs font-medium text-muted-foreground">推理</p>
                           <pre className="max-h-72 overflow-auto rounded-lg border border-terminal-border bg-terminal p-3 font-mono text-xs whitespace-pre-wrap break-words text-terminal-foreground">
-                            {detail.response.reasoning}
+                            {formatMessageContent(detail.response?.reasoning)}
                           </pre>
                         </div>
                       ) : null}
@@ -195,13 +196,13 @@ export function PromptRecordPanel({ enabled }: { enabled: boolean }) {
                       <div className="flex flex-col gap-1">
                         <p className="text-xs font-medium text-muted-foreground">模型产出</p>
                         <pre className="max-h-72 overflow-auto rounded-lg border border-terminal-border bg-terminal p-3 font-mono text-xs whitespace-pre-wrap break-words text-terminal-foreground">
-                          {detail.response?.text || '（空）'}
+                          {formatMessageContent(detail.response?.text) || '（空）'}
                         </pre>
                       </div>
 
                       {detail.error ? (
                         <ErrorText>
-                          {detail.error.type}：{detail.error.message}
+                          {text(detail.error.type)}：{formatMessageContent(detail.error.message)}
                         </ErrorText>
                       ) : null}
                     </>

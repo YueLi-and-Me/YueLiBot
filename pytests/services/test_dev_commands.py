@@ -8,13 +8,13 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
+
 import os
 import platform
+import pytest
 import re
 import sqlite3
 import subprocess
-
-import pytest
 
 from src.core.app_meta import APP_VERSION
 from src.core.config.schema import CONFIG_VERSION
@@ -230,7 +230,7 @@ def test_b4_broken_git_pointer_reports_not_a_repository(tmp_path: Path) -> None:
 # B-5 /version 字段溯源
 # ---------------------------------------------------------------------------
 
-def test_b5_fields_trace_to_real_sources(tmp_path: Path) -> None:
+def test_b5_fields_trace_to_real_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     db_path = tmp_path / 'memory.db'
     db = sqlite3.connect(db_path)
     db.execute('PRAGMA user_version = 27')
@@ -246,7 +246,10 @@ def test_b5_fields_trace_to_real_sources(tmp_path: Path) -> None:
         '{"version": "43.2.1"}', encoding='utf-8',
     )
 
-    reply = dev_commands.handle_version(db_path, config_dir, app_dir)
+    monkeypatch.delenv('YUELI_PET_ROOT', raising=False)
+    assert 'Electron 未配置' in dev_commands.handle_version(db_path, config_dir)
+    monkeypatch.setenv('YUELI_PET_ROOT', str(app_dir))
+    reply = dev_commands.handle_version(db_path, config_dir)
 
     assert APP_VERSION in reply
     assert CONFIG_VERSION in reply

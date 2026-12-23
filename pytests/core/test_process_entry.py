@@ -16,9 +16,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import asyncio
-import sys
-
 import pytest
+import sys
 
 from src.core.runtime.child_process import ChildProcess
 from src.core.config.schema import Config
@@ -56,11 +55,29 @@ def test_桌宠关闭时装配结果里没有外壳() -> None:
     assert 'desktop_shell' not in [child.name for child in children]
 
 
-def test_桌宠开启时装配出外壳() -> None:
-    """开着桌宠就该拉外壳；命令由仓库形态决定，这里只断言进程被装配进来。"""
+def test_桌宠开启时装配出外壳(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """从独立桌宠目录启动，仍使用主体的运行目录。"""
+    marker = tmp_path / 'node_modules' / 'electron-vite' / 'package.json'
+    marker.parent.mkdir(parents=True)
+    marker.write_text('{}', encoding='utf-8')
+    (tmp_path / 'package.json').write_text('{"name":"yueli-pet"}', encoding='utf-8')
+    monkeypatch.setenv('YUELI_PET_ROOT', str(tmp_path))
+    monkeypatch.setattr('src.core.services.host.desktop_shell.shutil.which', lambda name: name)
     children = entry._build_children(_config(True), Path('config'), Path('data'), True)
 
-    assert 'desktop_shell' in [child.name for child in children]
+    shell = next(child for child in children if child.name == 'desktop_shell')
+    assert shell._cwd == tmp_path.resolve()
+    assert shell._env['YUELI_PROJECT_ROOT'] == str(entry.PROJECT_ROOT.resolve())
+    assert shell._env['YUELI_CONFIG_DIR'] == str(Path('config').resolve())
+    assert shell._env['YUELI_DATA_DIR'] == str(Path('data').resolve())
+
+
+def test_桌宠未配置或指向主体时报错(monkeypatch: pytest.MonkeyPatch) -> None:
+    """禁止误用主体的开发命令或历史构建产物。"""
+    for root in ('', str(entry.PROJECT_ROOT)):
+        monkeypatch.setenv('YUELI_PET_ROOT', root)
+        with pytest.raises(RuntimeError, match='YUELI_PET_ROOT'):
+            build_desktop_shell_process(True, entry.PROJECT_ROOT, Path('data'), Path('config'))
 
 
 def test_no_shell_覆盖桌宠开关() -> None:
@@ -81,6 +98,7 @@ def test_外壳无法解析时报错而不是静默跳过(tmp_path: Path) -> Non
 def test_外壳解析失败不阻断后端(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """外壳是界面组件，起不来不该让 QQ 与 WebUI 一起停掉。"""
     monkeypatch.setattr(entry, 'PROJECT_ROOT', tmp_path)
+    monkeypatch.setenv('YUELI_PET_ROOT', str(tmp_path))
 
     children = entry._build_children(_config(True), Path('config'), Path('data'), True)
 

@@ -19,7 +19,7 @@ import { Button, ErrorText, FlatCards, Loading, SegmentedTabs, Toggle, Underline
 import { useSnapshot, useStages, useStreams, type StageEntry } from '@/hooks/use-observability'
 import { useTraces } from '@/hooks/use-traces'
 import { elapsedLabel, streamLabel } from '@/lib/format'
-import type { ObservabilityStream } from '../../../../electron/shared/ipc.ts'
+import type { ObservabilityStream } from '../../lib/api-types.ts'
 import { LogPanel } from './LogPanel'
 import { PromptRecordPanel } from './PromptRecordPanel'
 import { PromptWorkbench } from './PromptWorkbench'

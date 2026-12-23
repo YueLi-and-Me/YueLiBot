@@ -1,15 +1,11 @@
-# 持续集成：四条门（pytest / vitest / tsc / 配置对齐）在 windows-latest 上跑。
-#
-# 选 Windows 而不是 Linux，是因为桌宠与协议端都在 Windows 上运行，路径分隔符、
-# 文件锁与控制台编码的差异只在这个平台上暴露；公开仓库的标准 runner 不计费，
-# 没有省 Linux 分钟数的必要。
+# 在 Windows 上验证主体和管理面板，覆盖路径、文件锁与控制台编码差异。
 name: CI
 
 on:
   push:
     branches: [main, dev]
   pull_request:
-  # 手动触发：转移仓库或改动工作流之后，需要一条不依赖推送的方式确认四条门还活着。
+  # 手动触发：转移仓库或改动工作流之后，需要一条不依赖推送的方式确认各项检查能运行。
   workflow_dispatch:
 
 # 项目的日志、控制台框与断言消息全是简体中文。runner 的默认 locale 不是 UTF-8，
@@ -31,9 +27,7 @@ jobs:
         with:
           python-version: '3.13'
           enable-cache: true
-      # 部分用例会 shell out 调 electron/main/config.ts（配置写入器往返）与装配桌宠外壳，
-      # 两者都需要 node_modules。不装的话它们在全新签出上必然 ERROR，而本机因为
-      # node_modules 一直在，绿灯是假的。
+      # 工具配置接口测试使用 TypeScript 编译器校验管理面板的字段类型。
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
@@ -51,32 +45,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          # 开发机跑 Node 24，CI 钉 LTS：sharp 与 uiohook-napi 这类原生模块的
-          # 预编译产物对 LTS 覆盖最全，非 LTS 上会退回本地编译，慢且易碎。
           node-version: '22'
           cache: npm
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx vitest run
+      - run: node --test telemetry-server/announcement.test.mjs
       # 生产构建是独立的一条门：tsc --noEmit 只查类型，拦不住「类型过了但打包塌了」。
-      # electron-vite 与 webui 的 vite 各构建一次，产物都落 out/。
       - run: npm run build
-
-  config-parity:
-    name: 配置写入器与 schema 对齐
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.0.1
-        with:
-          python-version: '3.13'
-          enable-cache: true
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-      - run: uv sync --extra dev
-      - run: npm ci
-      # 这一项跨语言：用 Electron 写入器导出全默认配置，再与 Python schema 比对。
-      # 漂移时退出码 1。新增或退休配置字段忘了同步两侧，只有这条门拦得住。
-      - run: uv run python scripts/check/config_parity.py
