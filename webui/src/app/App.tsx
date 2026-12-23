@@ -41,6 +41,7 @@ const PluginMarketPage = lazy(() =>
 const DeveloperCommandsPage = lazy(() =>
   import('@/features/developer/DeveloperCommandsPage').then((m) => ({ default: m.DeveloperCommandsPage })),
 )
+const QQPage = lazy(() => import('@/features/qq/QQPage'))
 const PersonsPage = lazy(() =>
   import('@/features/persons/PersonsPage').then((m) => ({ default: m.PersonsPage })),
 )
@@ -95,6 +96,7 @@ function AuthGate() {
         <Route path="plugins" element={<PluginMarketPage />} />
         <Route path="settings" element={<SettingsConfigPage />} />
         <Route path="developer/commands" element={developerCommands ? <DeveloperCommandsPage /> : <Navigate to="/" replace />} />
+        <Route path="qq" element={<QQPage />} />
         <Route path="persons" element={<PersonsPage />} />
         <Route path="persons/:personId" element={<PersonsPage />} />
         <Route path="jargon" element={<JargonPage />} />

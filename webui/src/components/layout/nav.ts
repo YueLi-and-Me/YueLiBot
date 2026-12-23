@@ -11,6 +11,7 @@ import {
   Cpu,
   ListChecks,
   MessageSquare,
+  MessagesSquare,
   Network,
   PackagePlus,
   Plug,
@@ -57,6 +58,7 @@ export const NAV_GROUPS: Array<NavGroup> = [
   {
     label: '人与表达',
     items: [
+      { to: '/qq', label: 'QQ 管理', icon: MessagesSquare },
       { to: '/persons', label: '人物与关系', icon: Users },
       { to: '/jargon', label: '黑话词表', icon: BookMarked },
       { to: '/expressions', label: '表达方式', icon: Quote },
