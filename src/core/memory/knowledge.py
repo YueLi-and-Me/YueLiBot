@@ -174,35 +174,134 @@ RELEASE_SOURCES_SQL = "source IN ('release_notes','dev_release_notes')"
 release_access: Callable[[], bool] | None = None
 
 
+_DEV_QUERY_RE = re.compile(r'(?<![a-z])dev(?![a-z])|开发版|开发分支', re.I)
+_STABLE_QUERY_RE = re.compile(r'(?<![a-z])(?:stable|main)(?![a-z])|正式版|稳定版', re.I)
+_VERSION_IN_QUERY_RE = re.compile(
+    r'(?<![0-9.])[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?(?![0-9.])'
+)
+_RECENT_QUERY_RE = re.compile(r'最新|最近|上次|这次|本次')
+
+
+def is_dual_release_query(query: str) -> bool:
+    """判断检索词是否同时指向正式版与开发版两个公告通道。"""
+    return bool(_DEV_QUERY_RE.search(query) and _STABLE_QUERY_RE.search(query))
+
+
+def _latest_source_clause(source: str) -> Tuple[str, List[str]]:
+    """构造限定某个公告来源只命中其最新写入版本的 SQL 子句。"""
+    clause = """ AND (source != ? OR content LIKE (
+        SELECT substr(content, 1, instr(content, ' 版本')) || '版本%'
+        FROM knowledge WHERE source = ? ORDER BY id DESC LIMIT 1
+    ))"""
+    return clause, [source, source]
+
+
 def _release_scope(query: str) -> Tuple[str, List[str]]:
-    """只约束发布说明。默认查正式版，明确对比时保留两个通道。
+    """只约束发布说明。默认查正式版，明确对比时保留两个通道并收敛提及的版本。
 
     公告按各自通道递增写入，每条以同一项目名和完整版本号开头。
     最新版本按该来源最后写入的前缀定位，不能用字符串排序开发版序号。
     """
-    dev = re.search(r'(?<![a-z])dev(?![a-z])|开发版|开发分支', query, re.I)
-    stable = re.search(r'(?<![a-z])(?:stable|main)(?![a-z])|正式版|稳定版', query, re.I)
+    dev = _DEV_QUERY_RE.search(query)
+    stable = _STABLE_QUERY_RE.search(query)
+    versions = list(dict.fromkeys(_VERSION_IN_QUERY_RE.findall(query.lower())))
+    recent = _RECENT_QUERY_RE.search(query)
     if dev and stable:
-        return '', []
+        stable_versions = [ver for ver in versions if '-dev.' not in ver]
+        dev_versions = [ver for ver in versions if '-dev.' in ver]
+        scope = ''
+        args: List[str] = []
+        if stable_versions:
+            likes = ' OR '.join('content LIKE ?' for _ in stable_versions)
+            scope += f' AND (source != ? OR ({likes}))'
+            args.append('release_notes')
+            args.extend(f'YueLiBot {ver} 版本%' for ver in stable_versions)
+        elif recent:
+            clause, extra = _latest_source_clause('release_notes')
+            scope += clause
+            args.extend(extra)
+        if dev_versions:
+            likes = ' OR '.join('content LIKE ?' for _ in dev_versions)
+            scope += f' AND (source != ? OR ({likes}))'
+            args.append('dev_release_notes')
+            args.extend(f'YueLiBot {ver} 版本%' for ver in dev_versions)
+        elif recent:
+            clause, extra = _latest_source_clause('dev_release_notes')
+            scope += clause
+            args.extend(extra)
+        return scope, args
     selected, excluded = ('dev_release_notes', 'release_notes') if dev else ('release_notes', 'dev_release_notes')
     scope = ' AND source != ?'
     args = [excluded]
-    versions = re.findall(r'(?<![0-9.])[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?(?![0-9.])', query.lower())
     if len(versions) == 1:
         version = versions[0]
         prefix = f'YueLiBot {version}'
         pattern = prefix + ('-dev.% 版本%' if dev and '-dev.' not in version else ' 版本%')
         scope += ' AND (source != ? OR content LIKE ?)'
         args.extend([selected, pattern])
-    elif not versions and re.search(r'最新|最近|上次|这次|本次', query) and (
+    elif not versions and recent and (
         dev or stable or re.search(r'月璃|yuelibot|版本更新', query, re.I)
     ):
-        scope += """ AND (source != ? OR content LIKE (
-            SELECT substr(content, 1, instr(content, ' 版本')) || '版本%'
-            FROM knowledge WHERE source = ? ORDER BY id DESC LIMIT 1
-        ))"""
-        args.extend([selected, selected])
+        clause, extra = _latest_source_clause(selected)
+        scope += clause
+        args.extend(extra)
     return scope, args
+
+
+def balance_release_hits(
+    db: sqlite3.Connection,
+    query: str,
+    hits: Sequence[KnowledgeHit],
+    limit: int,
+) -> list[KnowledgeHit]:
+    """在双通道公告对比检索截断时为正式版与开发版各自保留保底名额。
+
+    原因：双通道对比查询中，若开发版条目的词面或重排相关度整体略高于正式版，
+    单纯按总分取前 ``limit`` 条会将正式版条目全部挤出，导致模型无法对比两版。
+    仅当开发者公告权限已启用、查询同时提及两通道、总命中超出 ``limit`` 且候选池中
+    确实同时存在两通道命中时介入，其余检索路径保持原排序切片不变。
+
+    :param db: 当前库连接。
+    :param query: 原始查询词。
+    :param hits: 已按分数降序排列的候选命中序列。
+    :param limit: 返回条数上限。
+    :return: 长度不超过 ``limit``、按分数降序排列的命中列表。
+    """
+    if limit < 1:
+        return []
+    ordered = list(hits)
+    if len(ordered) <= limit or limit < 2:
+        return ordered[:limit]
+    access = release_access
+    if access is None or not access() or not is_dual_release_query(query):
+        return ordered[:limit]
+    placeholders = ','.join('?' * len(ordered))
+    sources = {
+        int(row[0]): str(row[1])
+        for row in db.execute(
+            f'SELECT id, source FROM knowledge WHERE id IN ({placeholders})',
+            [hit.id for hit in ordered],
+        ).fetchall()
+    }
+    stable_hits = [hit for hit in ordered if sources.get(hit.id) == 'release_notes']
+    dev_hits = [hit for hit in ordered if sources.get(hit.id) == 'dev_release_notes']
+    if not stable_hits or not dev_hits:
+        return ordered[:limit]
+    per_side = min(max(1, limit // 2), len(stable_hits), len(dev_hits))
+    chosen: List[KnowledgeHit] = []
+    chosen_ids: set[int] = set()
+    for hit in (*stable_hits[:per_side], *dev_hits[:per_side]):
+        if hit.id not in chosen_ids:
+            chosen.append(hit)
+            chosen_ids.add(hit.id)
+    for hit in ordered:
+        if len(chosen) >= limit:
+            break
+        if hit.id not in chosen_ids:
+            chosen.append(hit)
+            chosen_ids.add(hit.id)
+    chosen.sort(key=lambda item: item.score, reverse=True)
+    return chosen
 
 
 def search_knowledge(
@@ -232,10 +331,11 @@ def search_knowledge(
     """
     if limit < 1:
         return []
-    return knowledge_candidates(
+    candidates = knowledge_candidates(
         db, query, limit * 3, query_embedding=query_embedding, vector_index=vector_index,
         public_only=public_only,
-    )[:limit]
+    )
+    return balance_release_hits(db, query, candidates, limit)
 
 
 def knowledge_candidates(

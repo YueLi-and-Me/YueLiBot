@@ -12,6 +12,7 @@ from typing import Dict, List, Sequence, Tuple
 from src.core.agent.action_protocol import DecisionFrame, GateInputFacts
 from src.core.agent.history import strip_say_tags
 from src.core.agent.prompt import ItemProtocol, render_action_protocol, render_tool_protocol
+from src.core.agent.tool_schema import OFFICIAL_RELEASE_CAPABILITY
 from src.core.platform_io.registry import qq_message_text
 from src.core.platform_io.types import ConversationContext
 
@@ -195,6 +196,9 @@ class AgentProtocolMixin:
                 '（优先考虑用文字回复这条，即使没有点名也可以接话。'
                 '先照顾明确问你的问题，明显在和别人交谈或不合适时仍可不接）'
             )
+        release_info_available = (
+            OFFICIAL_RELEASE_CAPABILITY in frame.capabilities.plugin_capabilities
+        )
         if self._tool_calling:
             # 工具调用模式下动作空间由函数签名承载，提示词只留目标锚点与选择
             # 口径；两套输出协议同时出现会让模型在写 XML 与调工具之间摇摆。
@@ -207,6 +211,7 @@ class AgentProtocolMixin:
                 engage_style=self._cfg.personality.engage_style,
                 selectable_notes=notes,
                 itemized=True,
+                release_info_available=release_info_available,
             )
         return render_action_protocol(
             sorted(frame.available_actions),
@@ -219,6 +224,7 @@ class AgentProtocolMixin:
             stream_kind=context.stream.kind,
             engage_style=self._cfg.personality.engage_style,
             selectable_notes=notes,
+            release_info_available=release_info_available,
         )
 
     def _render_agent_messages(

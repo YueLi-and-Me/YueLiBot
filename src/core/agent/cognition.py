@@ -34,7 +34,13 @@ from src.core.memory.association import (
 )
 from src.core.memory.dense import KnowledgeVectorIndex
 from src.core.memory.knowledge import (
-    PUBLIC_KNOWLEDGE_SQL, RELEASE_SOURCES_SQL, KnowledgeHit, knowledge_candidates, search_knowledge, touch_knowledge,
+    PUBLIC_KNOWLEDGE_SQL,
+    RELEASE_SOURCES_SQL,
+    KnowledgeHit,
+    balance_release_hits,
+    knowledge_candidates,
+    search_knowledge,
+    touch_knowledge,
 )
 from src.core.memory.scope import fact_visible_in_stream
 from src.core.memory.store import MemoryStore, RecalledEpisode, ScopedFact, StoredMessage
@@ -777,10 +783,13 @@ class ConsultAction:
             request.query, [_clip(hit.content, _KNOWLEDGE_ITEM_MAX_CHARS) for hit in pool],
         )
         floor = rerank_min_score()
-        hits = sorted(
+        qualified = sorted(
             (replace(hit, score=score) for hit, score in zip(pool, scores) if score >= floor),
             key=lambda hit: hit.score, reverse=True,
-        )[:self._limit]
+        )
+        hits = await run_in_thread(
+            partial(balance_release_hits, self._db, request.query, qualified, self._limit)
+        )
         trace.emit(
             'recall_rerank',
             action=self.name,

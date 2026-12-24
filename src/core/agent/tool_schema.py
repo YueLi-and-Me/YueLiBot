@@ -29,6 +29,10 @@ from .action_protocol import (
     ReplyLength,
 )
 
+# 官方私有插件在开启开发者模式与公告记忆时贡献的会话能力标识。
+# 普通实例不包含该能力，其工具描述与提示词保持原样不变。
+OFFICIAL_RELEASE_CAPABILITY = 'official_release_info'
+
 # 每个动作的一句话说明。措辞与 XML 协议保持同一口径：说清什么时候用它，
 # 而不是复述动作名。
 _ACTION_DESCRIPTIONS: Dict[str, str] = {
@@ -41,6 +45,18 @@ _ACTION_DESCRIPTIONS: Dict[str, str] = {
     'recall': '先查询长期记忆中与某件事相关的内容，再决定本轮做什么。',
     'inspect': '先查询某个人的画像与最近互动，再决定本轮做什么。',
     'consult': '先查询你知道的知识与资料（概念、定义、事实），再决定本轮做什么。',
+}
+
+# 官方开发者实例启用版本查询工具时，细化认知工具与结构化版本工具的分工边界。
+_OFFICIAL_RELEASE_ACTION_DESCRIPTIONS: Dict[str, str] = {
+    'recall': (
+        '先查询长期记忆中关于人物的事实与过往共同经历，再决定本轮做什么。'
+        '询问你自己的版本号、最近更新、更新公告或某项功能是否已发布时不要用它，优先调用 get_release_info。'
+    ),
+    'consult': (
+        '先查询你知道的知识与资料（概念、定义、事实及版本背景知识），再决定本轮做什么。'
+        '明确询问你自己的版本、最近更新、正式版与开发版区别或功能发布状态时，优先调用 get_release_info。'
+    ),
 }
 
 # 等待的收尾语义随会话类型分化，正文与各自的超时/合并行为一一对应；
@@ -167,15 +183,20 @@ def _tool_for(action: str, frame: DecisionFrame) -> Dict[str, Any]:
             '需要显式挂引用时填被引用的消息编号；不需要就不要填这个字段。',
         )
 
+    if action == 'wait':
+        description = _WAIT_DESCRIPTIONS.get(frame.stream_kind)
+    elif OFFICIAL_RELEASE_CAPABILITY in frame.capabilities.plugin_capabilities:
+        description = _OFFICIAL_RELEASE_ACTION_DESCRIPTIONS.get(
+            action, _ACTION_DESCRIPTIONS[action],
+        )
+    else:
+        description = _ACTION_DESCRIPTIONS[action]
+
     return {
         'type': 'function',
         'function': {
             'name': action,
-            'description': (
-                _WAIT_DESCRIPTIONS.get(frame.stream_kind)
-                if action == 'wait'
-                else _ACTION_DESCRIPTIONS[action]
-            ),
+            'description': description,
             'parameters': {
                 'type': 'object',
                 'properties': properties,

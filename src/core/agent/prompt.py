@@ -819,6 +819,8 @@ def render_action_protocol(
     stream_kind: str = 'group',
     engage_style: str = '',
     selectable_notes: Mapping[int, str] = _NO_SELECTABLE_NOTES,
+    *,
+    release_info_available: bool = False,
 ) -> str:
     """渲染 Conversation Agent 的动作头协议提示词块。
 
@@ -884,7 +886,9 @@ def render_action_protocol(
         reply_example=reply_example,
         silent_example=silent_example,
         emoji_rule=_emoji_protocol_rule(emoji_enabled),
-        cognition_rule=_cognition_protocol_rule(actions, ids, cognitive_rounds),
+        cognition_rule=_cognition_protocol_rule(
+            actions, ids, cognitive_rounds, release_info_available=release_info_available,
+        ),
         react_rule=_react_protocol_rule(actions, ids, available_reactions),
         poke_rule=_poke_protocol_rule(actions, ids),
         wait_rule=_wait_protocol_rule(actions, stream_kind),
@@ -911,6 +915,7 @@ def render_tool_protocol(
     selectable_notes: Mapping[int, str] = _NO_SELECTABLE_NOTES,
     *,
     itemized: bool = False,
+    release_info_available: bool = False,
 ) -> str | ItemProtocol:
     """渲染工具调用模式下决策那一次的协议文本。
 
@@ -945,7 +950,11 @@ def render_tool_protocol(
         selectable_messages='见【本轮候选清单】。' if itemized else previews,
         quote_rule=quote_rule,
         cognition_rule=_cognition_protocol_rule(
-            frozenset(available_actions), ids, cognitive_rounds, tool_mode=True,
+            frozenset(available_actions),
+            ids,
+            cognitive_rounds,
+            tool_mode=True,
+            release_info_available=release_info_available,
         ),
         engage_style=_engage_style_block(engage_style),
     )
@@ -1185,6 +1194,8 @@ def _cognition_protocol_rule(
     selectable_ids: Sequence[int],
     cognitive_rounds: int,
     tool_mode: bool = False,
+    *,
+    release_info_available: bool = False,
 ) -> str:
     """渲染本轮认知动作（recall / inspect / consult）的可用性与用法说明。
 
@@ -1218,6 +1229,15 @@ def _cognition_protocol_rule(
         )
     if 'consult' in available:
         guidance.append('- 对方问出处或具体事实，拿不准且影响回答时，可查知识库。群内约定以本群语境为准。')
+    if release_info_available:
+        guidance.extend([
+            '- 当对方询问你自己的版本、最近更新、开发进度、更新公告、正式版与开发版区别，'
+            '或者某项功能是否已经发布时，优先调用 get_release_info 查询版本信息，'
+            '不要只靠 recall 回忆过往聊天，也不要用外部搜索查自己的版本公告；'
+            '未指明正式版还是开发版时可用 compare 同时核对最新正式版与开发版。',
+            '- 过往聊天中的开发讨论只能说明当时讨论过相关功能，不能直接证明功能已经发布。',
+            '- 开发版公告中的功能只有出现在正式版发布记录后，才能确认已经正式发布。',
+        ])
     if tool_mode:
         # 工具模式下检索动作的调用形状由函数签名承载，这里只讲什么时候用它。
         # 再写一遍 XML 语法会让模型以为还有第二套输出格式。

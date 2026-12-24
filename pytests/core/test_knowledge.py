@@ -184,3 +184,41 @@ def test_公告检索按通道和完整版本隔离(db: sqlite3.Connection, monk
         for embedding in (None, vector):
             hits = search_knowledge(db, query, 10, public_only=True, query_embedding=embedding)
             assert {hit.id for hit in hits} == expected, query
+
+
+def test_双通道对比检索在条数受限时保留正式版与开发版各自名额(
+    db: sqlite3.Connection, monkeypatch,
+) -> None:
+    """开发版相关度全部高于正式版时，limit=5 的对比检索仍须同时包含两个版本并排除无关旧版。"""
+    old_stable = _seed(db, ['YueLiBot 0.1.5 版本（2026-10-12 发布）的更新：旧版视频理解'])
+    stable_031 = _seed(db, [
+        f'YueLiBot 0.3.1 版本（2026-12-16 发布）的更新：正式版功能 {index}'
+        for index in range(1, 5)
+    ])
+    dev_032 = _seed(db, [
+        f'YueLiBot 0.3.2-dev.1 版本（dev 分支开发版，2026-12-23）的更新：开发版功能区别 {index}'
+        for index in range(1, 7)
+    ])
+    high_vec = _vec(1.0, 0.0, 0.0, 0.0)
+    mid_vec = _vec(0.75, 0.66, 0.0, 0.0)
+    for kid in (*old_stable, *stable_031):
+        db.execute("UPDATE knowledge SET source = 'release_notes' WHERE id = ?", (kid,))
+        store_knowledge_vector_pair(db, kid, mid_vec)
+    for kid in dev_032:
+        db.execute("UPDATE knowledge SET source = 'dev_release_notes' WHERE id = ?", (kid,))
+        store_knowledge_vector_pair(db, kid, high_vec)
+    db.commit()
+
+    monkeypatch.setattr(knowledge, 'release_access', lambda: True)
+    hits = search_knowledge(
+        db,
+        '月璃，0.3.1 正式版和 0.3.2-dev.1 开发版有哪些区别？',
+        5,
+        query_embedding=high_vec,
+        public_only=True,
+    )
+    hit_ids = {hit.id for hit in hits}
+    assert len(hits) == 5
+    assert not hit_ids.intersection(old_stable), '指定对比版本号时不应混入 0.1.5 旧版'
+    assert len(hit_ids.intersection(stable_031)) >= 2, '正式版至少获得保底名额'
+    assert len(hit_ids.intersection(dev_032)) >= 2, '开发版至少获得保底名额'

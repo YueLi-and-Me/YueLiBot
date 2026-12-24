@@ -265,3 +265,24 @@ def test_cross_domain_reason_names_the_target_action_values() -> None:
     assert 'not_addressed' in message and 'others_conversation' in message
     # 回复域的取值不能出现在沉默动作的指引里，否则模型会照着再填一次错的。
     assert 'topic_continuation' not in message
+
+
+def test_official_release_capability_refines_cognitive_descriptions_only_when_enabled() -> None:
+    """仅当会话具备官方版本查询能力时细化 recall/consult 说明，普通实例保持原样。"""
+    plain_caps = _caps()
+    plain_frame = _frame(
+        capabilities=plain_caps,
+        available_actions=available_actions('group', 'deliberate', plain_caps, cognitive_rounds_left=2),
+    )
+    plain_tools = build_tool_definitions(plain_frame)
+    assert 'get_release_info' not in _tool(plain_tools, 'recall')['description']
+    assert 'get_release_info' not in _tool(plain_tools, 'consult')['description']
+
+    dev_caps = _caps(plugin_capabilities=frozenset({'official_release_info'}))
+    dev_frame = _frame(
+        capabilities=dev_caps,
+        available_actions=available_actions('group', 'deliberate', dev_caps, cognitive_rounds_left=2),
+    )
+    dev_tools = build_tool_definitions(dev_frame)
+    assert 'get_release_info' in _tool(dev_tools, 'recall')['description']
+    assert 'get_release_info' in _tool(dev_tools, 'consult')['description']
