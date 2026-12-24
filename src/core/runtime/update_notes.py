@@ -31,8 +31,10 @@ from src.core.logging.logger import get_logger
 
 logger = get_logger(__name__)
 
-# 仓库根目录下的更新日志文件名。发布流程（.github/workflows/release.yml）读同一个文件。
+# 仓库根目录下的正式版与开发版更新日志文件名。
 CHANGELOG_FILENAME = 'CHANGELOG.md'
+DEV_CHANGELOG_FILENAME = 'CHANGELOG.dev.md'
+_DEV_VERSION_RE = re.compile(r'^(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}-dev\.[1-9][0-9]*$')
 # 上次运行时版本号的存放位置，落在数据目录的 runtime/ 下。
 STATE_FILENAME = 'update_notes.json'
 # 小节标题行：``## [0.1.3] - 2026-09-11``。版本号后面的日期可省略，其余部分不认。
@@ -42,12 +44,24 @@ _ANNOUNCE_TITLE = '版本更新'
 
 
 def changelog_path(project_root: Path) -> Path:
-    """给出更新日志文件的位置。
+    """给出正式版更新日志文件的位置。
 
     :param project_root: 仓库根目录。
     :return: ``<project_root>/CHANGELOG.md``；是否存在不在此校验。
     """
     return project_root / CHANGELOG_FILENAME
+
+
+def changelog_path_for_version(project_root: Path, version: str) -> Path:
+    """按版本号所属通道给出对应的更新日志文件路径。
+
+    :param project_root: 仓库根目录。
+    :param version: 目标版本号；``x.y.z-dev.n`` 读 ``CHANGELOG.dev.md``，其余读 ``CHANGELOG.md``。
+    :return: 对应更新日志文件的路径。
+    """
+    if _DEV_VERSION_RE.fullmatch(version.strip()):
+        return project_root / DEV_CHANGELOG_FILENAME
+    return changelog_path(project_root)
 
 
 def state_path(data_dir: Path) -> Path:
@@ -183,7 +197,7 @@ def announce_update(
         logger.warning(
             'update_notes_missing',
             version=version,
-            path=str(changelog_path(project_root)),
+            path=str(changelog_path_for_version(project_root, version)),
         )
     else:
         date, lines = notes
@@ -201,13 +215,13 @@ def read_release_notes(
     project_root: Path,
     version: str,
 ) -> Tuple[str, List[str]] | None:
-    """取出某个版本的更新条目。
+    """取出某个版本的更新条目，开发版从 ``CHANGELOG.dev.md`` 读取，正式版从 ``CHANGELOG.md`` 读取。
 
     :param project_root: 仓库根目录。
     :param version: 目标版本号。
     :return: ``(日期, 条目行)``；文件不存在、无法解析或没有该版本时返回 ``None``。
     """
-    path = changelog_path(project_root)
+    path = changelog_path_for_version(project_root, version)
     if not path.is_file():
         return None
     try:
@@ -270,9 +284,11 @@ def _trim_blank(lines: List[str]) -> List[str]:
 
 __all__ = [
     'CHANGELOG_FILENAME',
+    'DEV_CHANGELOG_FILENAME',
     'STATE_FILENAME',
     'announce_update',
     'changelog_path',
+    'changelog_path_for_version',
     'parse_changelog',
     'read_last_version',
     'read_release_notes',

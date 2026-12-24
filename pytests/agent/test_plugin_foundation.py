@@ -213,8 +213,9 @@ def test_all_shipped_manifests_use_supported_version() -> None:
 
 def test_manifest_metadata_is_preserved_and_immutable() -> None:
     """兼容性及发布元数据在清单中可读，调用方修改原始 JSON 不会污染模型。"""
+    base_version = APP_VERSION.split('-', 1)[0]
     payload = _payload(
-        host_application={'min_version': APP_VERSION, 'max_version': APP_VERSION},
+        host_application={'min_version': base_version, 'max_version': base_version},
         author={'name': '测试作者', 'url': 'https://example.invalid/author'},
         license='MIT', urls={'repository': 'https://example.invalid/repository'},
     )
@@ -238,9 +239,11 @@ def test_manifest_metadata_is_preserved_and_immutable() -> None:
     ('1.2.10', {'max_version': '1.2.9'}, True),
     ('1.2.9', {'max_version': '1.2.10'}, True),
     ('1.2.9', {'min_version': '1.2.9', 'max_version': '1.2.9'}, True),
+    ('0.3.2-dev.1', {'min_version': '0.3.1', 'max_version': '0.3.2'}, True),
+    ('0.3.2-dev.1', {'min_version': '0.3.3', 'max_version': '0.3.3'}, False),
 ])
 def test_host_version_interval(monkeypatch, host_version, bounds, accepted) -> None:
-    """闭区间按整数比较，不能把 10 排到 9 前面。"""
+    """闭区间按整数比较，不能把 10 排到 9 前面；开发版宿主按三段基线参与比较。"""
     monkeypatch.setattr('src.plugin_system.manifest.APP_VERSION', host_version)
     from src.plugin_system.manifest import check_host_compatibility
     manifest = manifest_from_payload(_payload(host_application=bounds))
@@ -252,7 +255,7 @@ def test_too_new_manifest_rejected_before_entry_executes(tmp_path: Path) -> None
     """真实宿主版本不足时，适配器加载入口也必须止步于清单校验。"""
     import json
 
-    major, minor, patch = map(int, APP_VERSION.split('.'))
+    major, minor, patch = map(int, APP_VERSION.split('-', 1)[0].split('.'))
     required = f'{major + 1}.{minor}.{patch}'
     (tmp_path / '_manifest.json').write_text(json.dumps(_payload(
         host_application={'min_version': required}, plugin_type='adapter',

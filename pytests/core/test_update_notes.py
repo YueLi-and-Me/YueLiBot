@@ -74,13 +74,37 @@ def test_当前版本必须在更新日志里有自己的小节() -> None:
     """发版时最容易漏的一步：升了版本号却没补更新日志。
 
     漏掉的后果不是报错，而是升级后控制台只打一条 warning，用户看不到任何更新内容，
-    所以这条断言必须跟着 APP_VERSION 一起走。
+    所以这条断言必须跟着 APP_VERSION 一起走；开发版查 CHANGELOG.dev.md，正式版查 CHANGELOG.md。
     """
-    text = update_notes.changelog_path(REPO_ROOT).read_text(encoding='utf-8')
+    path = update_notes.changelog_path_for_version(REPO_ROOT, APP_VERSION)
+    text = path.read_text(encoding='utf-8')
 
     assert APP_VERSION in update_notes.parse_changelog(text), (
-        f'CHANGELOG.md 里缺少 {APP_VERSION} 的小节；升版本号时必须同时补上这一节'
+        f'{path.name} 里缺少 {APP_VERSION} 的小节；升版本号时必须同时补上这一节'
     )
+
+
+def test_开发版升级从开发版公告文件读取更新内容(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """版本号为 x.y.z-dev.n 时从 CHANGELOG.dev.md 读取对应小节。"""
+    project = tmp_path / 'repo'
+    project.mkdir()
+    (project / update_notes.CHANGELOG_FILENAME).write_text(CHANGELOG, encoding='utf-8')
+    (project / update_notes.DEV_CHANGELOG_FILENAME).write_text(
+        '# 开发版公告\n\n## [0.3.2-dev.1] - 2026-12-23\n\n- 开发版新增事项\n',
+        encoding='utf-8',
+    )
+    update_notes.write_last_version(tmp_path, '0.3.1')
+    boxes: list[tuple] = []
+    monkeypatch.setattr(
+        update_notes,
+        'print_box',
+        lambda title, rows, **kwargs: boxes.append((title, list(rows))),
+    )
+
+    assert update_notes.announce_update(tmp_path, project, '0.3.2-dev.1') is True
+    assert len(boxes) == 1
+    assert boxes[0][1][0] == '0.3.1 → 0.3.2-dev.1（2026-12-23）'
+    assert '- 开发版新增事项' in boxes[0][1]
 
 
 def test_更新日志缺条目时只警告不抛(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

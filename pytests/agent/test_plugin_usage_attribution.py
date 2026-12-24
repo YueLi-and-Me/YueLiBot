@@ -114,7 +114,8 @@ def _write_plugin(root: Path, plugin_id: str, slug: str, *, third_party: bool) -
         'description': '用量归属探针插件',
     }
     if third_party:
-        manifest['host_application'] = {'min_version': APP_VERSION, 'max_version': APP_VERSION}
+        base_version = APP_VERSION.split('-', 1)[0]
+        manifest['host_application'] = {'min_version': base_version, 'max_version': base_version}
     (directory / '_manifest.json').write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
     (directory / 'plugin.py').write_text(PLUGIN_SOURCE.replace('{slug}', slug), encoding='utf-8')
     (directory / 'config.toml').write_text('[plugin]\nenabled = true\n', encoding='utf-8')

@@ -57,7 +57,7 @@ def check_host_compatibility(
     bounds = manifest.host_application
     minimum = bounds.get('min_version')
     maximum = bounds.get('max_version')
-    current = _version_tuple(APP_VERSION, '宿主版本')
+    current = _host_version_tuple(APP_VERSION)
     missing = minimum is None or maximum is None
     if third_party and missing:
         result = HostCompatibility('不兼容',
@@ -240,12 +240,34 @@ def _version_tuple(value: str, field_name: str) -> Tuple[int, int, int]:
     :param field_name: 错误信息中的字段路径。
     :return: (主版本, 次版本, 补丁版本)。
     :raises ManifestError: 不满足上述格式；不猜测 SemVer 或 PEP 440 后缀的顺序。
-    宿主版本契约仅允许三段整数；依赖库使用的 PEP 440 语法不改变此契约。
+    清单声明的宿主版本区间仅允许三段整数；依赖库使用的 PEP 440 语法不改变此契约。
     """
     if re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', value) is None:
         raise ManifestError(f'{field_name} 只支持 x.y.z 三段非负整数版本号，实际为 {value!r}')
     major, minor, patch = value.split('.')
     return int(major), int(minor), int(patch)
+
+
+def _host_version_tuple(value: str) -> Tuple[int, int, int]:
+    """提取宿主自身版本号的三段基线整数，支持正式版 ``x.y.z`` 与开发版 ``x.y.z-dev.n``。
+
+    插件清单的 ``host_application`` 以三段基线版本声明兼容闭区间；开发分支构建
+    （如 ``0.3.2-dev.1``）按其目标三段基线 ``(0, 3, 2)`` 与插件区间比较，使面向该
+    版本开发的插件与旧版兼容模式插件均能正常判定。
+
+    :param value: ``APP_VERSION`` 字符串。
+    :return: ``(主版本, 次版本, 补丁版本)``。
+    :raises ManifestError: 宿主版本号既不是 ``x.y.z`` 也不是 ``x.y.z-dev.n``。
+    """
+    match = re.fullmatch(
+        r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-dev\.[1-9][0-9]*)?',
+        value,
+    )
+    if match is None:
+        raise ManifestError(
+            f'宿主版本只支持 x.y.z 或 x.y.z-dev.n 版本号，实际为 {value!r}'
+        )
+    return int(match.group(1)), int(match.group(2)), int(match.group(3))
 
 
 def _optional_text_map(payload: Mapping[str, Any], key: str) -> Mapping[str, str]:
