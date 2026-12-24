@@ -22,6 +22,7 @@ class Intent:
     content: str = ''
     group: bool = False
     greet: bool = False
+    remark: str = ''
 
 
 # 只在明确的行动句式下开放委托。陈述、否定、转述、条件和能力讨论交给普通对话。
@@ -36,6 +37,18 @@ _ID = r'(?:QQ\s*)?[1-9]\d{3,15}'
 _NAME = r'[^，。！？、：,?!:「」“”\n]{1,32}?'
 _SEPARATOR = r'[，,：:\s]+'
 _QUOTES = {'「': '」', '“': '”', '"': '"', '『': '』'}
+
+# 审批只接受明确动词；通过后可附带问候和备注，每个后缀都必须命中固定句式，
+# 避免把伴随其他动作的句子误判成只做审批。备注长度与管理面板一致，上限 60 字。
+_APPROVAL = re.compile(
+    r'(?:(同意|通过|拒绝)(?:一下|下)?(' + _NAME + r')(?:的)?(?:好友申请|好友请求|加好友申请)|'
+    r'把(' + _NAME + r')(?:的)?(?:好友申请|好友请求)?(同意|通过|拒绝)(?:了|一下)?)'
+)
+_APPROVAL_GREET = re.compile(r'^(?:跟他|跟她|和他|和她|给他|给她|向他|向她)?(?:打个招呼|打招呼|问好)$')
+_APPROVAL_REMARK = re.compile(
+    r'^(?:(?:给他|给她|替他|替她|帮他|帮她)\s*)?(?:把\s*)?(?:改|设置|设)?\s*备注\s*'
+    r'(?:为|成|叫|改成|改为|设置为|设成|是)?\s*(.{1,60})$'
+)
 
 # 查询待处理申请不改变 QQ 状态，可以接受接近日常问法的完整句子；审批仍只由下方
 # 显式的审批句式进入，避免把询问误判成同意或拒绝，也避免把传话等动作当成查询。
@@ -127,13 +140,39 @@ def parse(text: str, bot_name: str, bot_aliases: Iterable[str] = ()) -> Optional
     if match:
         return Intent('find', match[2], group=match[1] in ('群聊', '群'))
     # 只有明确出现审批动词才可能审批。单独说“加小林好友”不能代替批准申请。
-    approval = re.fullmatch(
-        r'(?:(同意|通过|拒绝)(?:一下|下)?(' + _NAME + r')(?:的)?(?:好友申请|好友请求|加好友申请)|'
-        r'把(' + _NAME + r')(?:的)?(?:好友申请|好友请求)?(同意|通过|拒绝)(?:了|一下)?)'
-        r'([，, ]*(?:然后|再|顺便|并)?(?:跟他|跟她|和他|和她|给他|给她|向他|向她)?(?:打个招呼|打招呼|问好))?', short)
+    approval = _APPROVAL.match(short)
     if approval and not value.endswith(('？', '?')):
-        verb, who = approval[1] or approval[4], approval[2] or approval[3]
-        return Intent('reject' if verb == '拒绝' else 'approve', who.strip(), greet=bool(approval[5]))
+        verb = approval[1] or approval[4]
+        who = (approval[2] or approval[3]).strip()
+        greet = False
+        remark = ''
+        valid = True
+        for clause in re.split(r'[，,]+', short[approval.end():]):
+            # 后缀用逗号或连接词分隔；未知内容一律放弃识别，交给普通对话核清。
+            clause = re.sub(r'^(?:然后|再|顺便|并|并且)\s*', '', clause.strip())
+            if not clause:
+                continue
+            if _APPROVAL_GREET.fullmatch(clause):
+                if greet:
+                    valid = False
+                    break
+                greet = True
+                continue
+            remark_match = _APPROVAL_REMARK.fullmatch(clause)
+            if remark_match:
+                if remark:
+                    valid = False
+                    break
+                remark = unquote(remark_match[1].strip())
+                if not remark or len(remark) > 60:
+                    valid = False
+                    break
+                continue
+            valid = False
+            break
+        if not valid:
+            return None
+        return Intent('reject' if verb == '拒绝' else 'approve', who, greet=greet, remark=remark)
     if re.fullmatch(r'(?:主动)?(?:加|添加|申请加).{1,36}(?:为好友|好友)', short):
         return Intent('unsupported')
     if re.search(r'^[^，,：:]{0,30}(?:定时|等到|稍后再|明天再|过会儿再|别发|不要发|不要说|别说|不要联系|不用发|发个公告|发公告|发布公告)', value):

@@ -16,7 +16,7 @@ from .store import Row, Store, now
 LABELS = {
     'running': '执行中', 'choice': '等你指定对象', 'waiting': '等待对方答复', 'done': '已完成',
     'reporting': '回报中', 'failed': '未完成', 'unknown': '结果待核实', 'cancelled': '已取消',
-    'expired': '已过期', 'partial': '已通过申请，问候未确认', 'unreported': '收到答复，回报未确认',
+    'expired': '已过期', 'partial': '已通过申请，后续步骤未确认', 'unreported': '收到答复，回报未确认',
 }
 
 

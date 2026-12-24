@@ -240,16 +240,22 @@ class SocialService:
         if selected['doubt'] and target_key(intent.target) != uid:
             raise ManagementError('可疑好友申请需要你明确给出完整 QQ 号。')
         approve = intent.action == 'approve'
-        await self.service.decide(channel.account, ACTOR, selected['request'], approve, '')
+        result = await self.service.decide(
+            channel.account, ACTOR, selected['request'], approve, '', intent.remark)
         if not approve:
             self.tasks.change(identifier, 'done')
             return f'已拒绝 {uid} 的好友申请。'
+        # 同意与备注已在 decide 内按顺序完成；备注失败只返回 warning，绝不能再次审批。
+        warning = str(result.get('warning', '')) if intent.remark else ''
+        remark_note = ''
+        if intent.remark:
+            remark_note = warning or f'备注已设置为「{intent.remark}」。'
         # 审批已提交后任何下游错误都不能导致重新审批。
         try:
             greeting = Intent('greet', uid)
             if not await self.contacts.candidates(channel, greeting):
-                self.tasks.change(identifier, 'unknown')
-                return '已提交同意，但好友列表尚未确认，未发送问候。请先在 QQ 核实。'
+                self.tasks.change(identifier, 'partial' if (intent.greet or intent.remark) else 'unknown')
+                return '已提交同意，但好友列表尚未确认，后续步骤未确认。请先在 QQ 核实。' + remark_note
             if intent.greet:
                 check_access(channel, greeting, uid)
                 message = await self.language.compose(greeting)
@@ -257,10 +263,13 @@ class SocialService:
                     raise ManagementError('好友关系发生变化。')
                 await self._send(channel, uid, False, message, 'greet')
         except ManagementError as exc:
-            self.tasks.change(identifier, 'partial' if intent.greet else 'unknown')
-            return f'已提交同意 {uid} 的申请，后续步骤未确认。{exc}'
-        self.tasks.change(identifier, 'done')
-        return f'已确认 {uid} 成为好友。' + ('我也发了问候。' if intent.greet else '')
+            self.tasks.change(identifier, 'partial' if (intent.greet or intent.remark) else 'unknown')
+            return f'已提交同意 {uid} 的申请，后续步骤未确认。{exc}' + remark_note
+        self.tasks.change(identifier, 'partial' if warning else 'done')
+        answer = f'已确认 {uid} 成为好友。' + remark_note
+        if intent.greet:
+            answer += '我也发了问候。'
+        return answer
 
     async def _observe(self, channel: Channel, inbound: InboundMessage, message_id: int) -> None:
         """仅匹配同账号同好友的直接答复。引用必须命中回执，普通回复须紧接代问。"""

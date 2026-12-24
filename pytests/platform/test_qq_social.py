@@ -1,7 +1,7 @@
 """以模拟 QQ 连接、真实会话数据库和确定的模型响应检验主人委托。"""
 
 from pathlib import Path
-from typing import Any, AsyncIterator, List
+from typing import Any, AsyncIterator, Dict, List
 from uuid import uuid4
 from websockets.asyncio.server import serve
 
@@ -64,10 +64,12 @@ class Demo:
         self.management.channels[BOT] = self.channel
         self.management.store.register(BOT, '月璃', 'qq')
         self.friends = {FRIEND: '小林', OTHER: '小赵'}
+        self.remarks: Dict[str, str] = {}
         self.sent: List[Row] = []
         self.decisions: List[Row] = []
         self.model = Model()
         self.effect = 'ok'
+        self.remark_effect = 'ok'
         self.social = self.restart()
 
     def restart(self) -> SocialService:
@@ -79,7 +81,8 @@ class Demo:
         result = {'id': request['id'], 'status': 'ok', 'data': {}}
         if op == 'get_friends_with_category':
             result['data'] = [{'categoryId': 1, 'categoryName': '好友', 'buddyList': [
-                {'user_id': int(k), 'nickname': v, 'remark': '阿林' if k == FRIEND else ''}
+                {'user_id': int(k), 'nickname': v,
+                 'remark': self.remarks.get(k, '阿林' if k == FRIEND else '')}
                 for k, v in self.friends.items()]}]
         elif op == 'get_group_list':
             result['data'] = [{'group_id': int(GROUP), 'group_name': '测试群'}]
@@ -89,6 +92,12 @@ class Demo:
             self.decisions.append(params)
             if params['approve'] and self.effect != 'stale':
                 self.friends['10005'] = '新朋友'
+        elif op == 'set_friend_remark':
+            if self.remark_effect == 'failed':
+                result['status'] = 'failed'
+                result['error'] = '改备注失败'
+            else:
+                self.remarks[str(params['user_id'])] = params['remark']
         else:
             assert op in ('send_private_msg', 'send_group_msg')
             segment, = params['message']
@@ -164,6 +173,53 @@ def test_request_query_phrasing(source: str) -> None:
 def test_request_query_does_not_capture_other_commands(source: str) -> None:
     intent = parse(source, '月璃', ('小璃', '璃宝'))
     assert intent is None or intent.action != 'requests'
+
+
+@pytest.mark.parametrize(('source', 'name', 'remark', 'greet'), [
+    ('同意万易的好友申请，给他备注绯红', '万易', '绯红', False),
+    ('同意万易的好友申请，备注为「绯红」', '万易', '绯红', False),
+    ('把万易同意了，并给他备注绯红，顺便打个招呼', '万易', '绯红', True),
+    ('同意 QQ 10005 的好友申请，设置备注为同学', 'QQ 10005', '同学', False),
+])
+def test_approval_remark_phrasing(source: str, name: str, remark: str, greet: bool) -> None:
+    intent = parse(source, '月璃', ('小璃', '璃宝'))
+    assert intent and (intent.action, intent.target, intent.remark, intent.greet) == (
+        'approve', name, remark, greet)
+
+
+@pytest.mark.parametrize('source', [
+    '同意万易的好友申请，顺便说点什么', '同意万易的好友申请，给他备注' + '红' * 61,
+    '同意万易的好友申请，给他备注绯红，再备注一次',
+])
+def test_approval_with_unknown_or_excess_suffix_is_not_a_command(source: str) -> None:
+    assert parse(source, '月璃', ('小璃', '璃宝')) is None
+
+
+async def test_approval_with_remark(demo: Demo) -> None:
+    demo.management.event(demo.channel, {'post_type': 'request', 'request_type': 'friend', 'user_id': 10005,
+                                         'flag': 'hidden-id', 'comment': '你好', 'time': 50})
+    assert await demo.deliver('同意新朋友的好友申请，给他备注绯红')
+    assert demo.decisions == [{'flag': 'hidden-id', 'approve': True}]
+    assert demo.friends.get('10005') == '新朋友' and demo.remarks.get('10005') == '绯红'
+    assert '已确认' in demo.sent[-1]['text'] and '备注已设置为「绯红」' in demo.sent[-1]['text']
+
+
+async def test_reject_with_remark_sends_no_remark(demo: Demo) -> None:
+    demo.management.event(demo.channel, {'post_type': 'request', 'request_type': 'friend', 'user_id': 10005,
+                                         'flag': 'hidden-id', 'comment': '你好', 'time': 50})
+    assert await demo.deliver('拒绝新朋友的好友申请，给他备注绯红')
+    assert not demo.decisions and not demo.remarks
+    assert '只能在同意已知 QQ 号的好友申请时设置备注' in demo.sent[-1]['text']
+
+
+async def test_approval_remark_failure_never_reapproves(demo: Demo) -> None:
+    demo.management.event(demo.channel, {'post_type': 'request', 'request_type': 'friend', 'user_id': 10005,
+                                         'flag': 'hidden-id', 'comment': '你好', 'time': 50})
+    demo.remark_effect = 'failed'
+    assert await demo.deliver('同意新朋友的好友申请，给他备注绯红')
+    assert demo.decisions == [{'flag': 'hidden-id', 'approve': True}]
+    assert '10005' not in demo.remarks and '备注未确认' in demo.sent[-1]['text']
+    assert any(task['state'] == 'partial' for task in demo.social.tasks.list(demo.channel))
 
 
 async def test_request_listing_with_spoken_question(demo: Demo) -> None:
