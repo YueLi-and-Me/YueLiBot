@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Iterable, Optional, Tuple
 
 import asyncio
 import json
@@ -37,6 +37,46 @@ _NAME = r'[^，。！？、：,?!:「」“”\n]{1,32}?'
 _SEPARATOR = r'[，,：:\s]+'
 _QUOTES = {'「': '」', '“': '”', '"': '"', '『': '』'}
 
+# 查询待处理申请不改变 QQ 状态，可以接受接近日常问法的完整句子；审批仍只由下方
+# 显式的审批句式进入，避免把询问误判成同意或拒绝，也避免把传话等动作当成查询。
+_REQUEST_NOUN = re.compile(r'好友申请|好友请求|加你好友|加我好友|加好友|加你|加我')
+_REQUEST_MARK = re.compile(
+    r'看看|看一下|看下|查看|查查|查一下|查下|看到|看见|看得到|能看|能否|能不能|'
+    r'可以看|有没有|有谁|谁|哪些|什么|多少|几个|几条|吗|了没|呢'
+)
+_REQUEST_TOKENS = (
+    '好友申请', '好友请求', '加你好友', '加我好友', '加好友', '加你', '加我',
+    '待处理', '待处理的', '未处理', '未处理的', '有没有', '有哪些', '有多少',
+    '能不能', '看一下', '看下', '查一下', '查下', '看看', '查看', '查查',
+    '看到', '看见', '看得到', '能看', '可以看', '能否', '能够', '可以',
+    '请问', '麻烦', '帮忙', '帮我', '给我', '现在', '最近', '今天', '目前',
+    '当前', '刚才', '还有', '有谁', '有人', '哪些人', '哪些', '有什么', '多少',
+    '几个', '几条', '没有', '收到', '列表', '好友', '新的', '新', '了没',
+    '吗', '了', '呢', '啊', '呀', '吧', '的', '请', '你', '我', '能', '看',
+    '谁', '有', '人', '个', '条', '一下', '帮', '给', '问',
+)
+
+
+def _is_request_query(text: str, bot_names: Tuple[str, ...]) -> bool:
+    """判断整句是否只是在询问待处理好友申请。
+
+    查询不产生 QQ 写操作，因此允许口语化问法和用标点分隔的多个问句；但每个
+    分句都必须完全由查询词、时间词、称呼和申请名词组成，避免把包含审批、传话
+    或其他动作的句子误判成查询。
+
+    :param text: 已去除句首称呼和首尾标点的待判断文本。
+    :param bot_names: 机器人主名称与别名，允许出现在句中作为称呼。
+    :return: 整句仅由查询相关成分组成且包含申请名词、查询词时返回 True。
+    """
+    if not _REQUEST_NOUN.search(text) or not _REQUEST_MARK.search(text):
+        return False
+    tokens = sorted(set(_REQUEST_TOKENS) | {name for name in bot_names if name}, key=len, reverse=True)
+    allowed = re.compile('(?:' + '|'.join(re.escape(token) for token in tokens) + r'|\s+)+')
+    clauses = [part.strip(' \t\r\n，,。；;！!？?~～')
+               for part in re.split(r'[，,。；;！!？?\n]+', text)]
+    clauses = [part for part in clauses if part]
+    return bool(clauses) and all(allowed.fullmatch(part) for part in clauses)
+
 
 def unquote(value: str) -> str:
     value = value.strip()
@@ -49,11 +89,20 @@ def is_group(target: str) -> bool:
     return target.endswith('群') or bool(re.fullmatch(r'(?:群号|群聊|群)\s*[1-9][0-9]+', target.strip()))
 
 
-def parse(text: str, bot_name: str) -> Optional[Intent]:
-    """识别受支持的单目标指令。目标和原话保留用户输入，不从聊天历史补充。"""
+def parse(text: str, bot_name: str, bot_aliases: Iterable[str] = ()) -> Optional[Intent]:
+    """识别受支持的单目标指令。目标和原话保留用户输入，不从聊天历史补充。
+
+    :param text: 主人私聊中当次亲笔输入的正文。
+    :param bot_name: 机器人主名称，用于去除句首称呼。
+    :param bot_aliases: 机器人别名；与主名称一起按最长优先去除句首称呼。
+    :return: 识别出的委托意图；普通对话、被拦截的句式或无法确定目标时返回 None。
+    """
     value = text.strip()
-    if bot_name and value.startswith(bot_name):
-        value = value[len(bot_name):].lstrip('，, ：:')
+    names = tuple(sorted({name for name in (bot_name, *bot_aliases) if name}, key=len, reverse=True))
+    for name in names:
+        if value.startswith(name):
+            value = value[len(name):].lstrip('，, ：:')
+            break
     if len(value) > 2400:
         return None
     directed = value.startswith(('去', '请', '你去', '帮我', '麻烦', '替我'))
@@ -63,6 +112,8 @@ def parse(text: str, bot_name: str) -> Optional[Intent]:
     short = value.rstrip('。！!？?吧呀啊呢啦~～ ')
     if re.fullmatch(r'(?:最近|现在|今天)?(?:看一下|看看|查看|查查|查一下|有没有|还有|有|收到|谁|有谁|哪些人|有什么|有多少条)?'
                     r'(?:新的?|待处理的?|未处理的?)?(?:好友申请|好友请求|加你好友|加你)(?:了|列表|吗|了没)?', short):
+        return Intent('requests')
+    if _is_request_query(short, names):
         return Intent('requests')
     if re.fullmatch(r'(?:看看|查看|查一下|查询|列出|显示|还有哪些|我的)?(?:社交任务|委托|传话任务|传话进度|委托进度|询问进度)(?:列表|进度|怎么样了)?', short):
         return Intent('status')

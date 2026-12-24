@@ -71,7 +71,8 @@ class Demo:
         self.social = self.restart()
 
     def restart(self) -> SocialService:
-        return SocialService(self.management, self.registry, self.memory, SocialLanguage(self.model, '活泼'), '月璃')
+        return SocialService(self.management, self.registry, self.memory, SocialLanguage(self.model, '活泼'),
+                             '月璃', ('小璃', '璃宝'))
 
     async def send(self, request: Row) -> None:
         op, params = request['action'], request['params']
@@ -142,6 +143,34 @@ def test_social_phrasing(source: str, action: str, name: str) -> None:
                                     '告诉我你会做什么', '我给小林发了消息', '去找我聊天', '提醒我下班'])
 def test_not_a_delegation(source: str) -> None:
     assert parse(source, '月璃') is None
+
+
+@pytest.mark.parametrize('source', [
+    '小璃能看到好友申请吗现在，看看有谁加你',
+    '你能看到好友申请吗',
+    '看看有谁加你',
+    '查一下有没有好友申请',
+    '请问小璃现在有哪些待处理的好友申请',
+])
+def test_request_query_phrasing(source: str) -> None:
+    intent = parse(source, '月璃', ('小璃', '璃宝'))
+    assert intent and intent.action == 'requests'
+
+
+@pytest.mark.parametrize('source', [
+    '同意小璃的好友申请', '能看到好友申请吗？顺便同意他', '别加你好友',
+    '他加你好友了', '把好友申请都同意了', '我加你好友',
+])
+def test_request_query_does_not_capture_other_commands(source: str) -> None:
+    intent = parse(source, '月璃', ('小璃', '璃宝'))
+    assert intent is None or intent.action != 'requests'
+
+
+async def test_request_listing_with_spoken_question(demo: Demo) -> None:
+    demo.management.event(demo.channel, {'post_type': 'request', 'request_type': 'friend', 'user_id': 10005,
+                                         'flag': 'hidden-id', 'comment': '验证留言', 'time': 50})
+    assert await demo.deliver('小璃能看到好友申请吗现在，看看有谁加你')
+    assert '新朋友' in demo.sent[-1]['text'] and 'hidden-id' not in demo.sent[-1]['text']
 
 
 async def test_only_owner_private_authored(demo: Demo) -> None:

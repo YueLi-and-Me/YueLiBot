@@ -667,6 +667,7 @@ class ChatService(
         self._summary_personality = cfg.personality.personality
         if self.social:
             self.social.bot_name = self._bot_display_name
+            self.social.bot_aliases = self._bot_names[1:]
             self.social.language.persona = self._summary_personality
         self._working_memory_messages = conversation.working_memory_messages
         self._summarize_trigger_messages = conversation.summarize_trigger_messages
@@ -958,7 +959,8 @@ class ChatService(
     def attach_social(self, management: Management) -> None:
         """和管理面板共用当前进程的在线连接、待审申请及操作记录。"""
         language = SocialLanguage(self._chat_provider, self._summary_personality)
-        self.social = SocialService(management, self._registry, self.memory, language, self._bot_display_name)
+        self.social = SocialService(management, self._registry, self.memory, language,
+                                    self._bot_display_name, self._bot_names[1:])
 
     async def shutdown(self) -> None:
         """停止聊天缓冲轮询、终止仍在执行的回复，并卸载插件。"""

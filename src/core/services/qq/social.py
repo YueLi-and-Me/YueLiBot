@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Coroutine, Dict, List, Optional, Set, Tuple
+from typing import Coroutine, Dict, Iterable, List, Optional, Set, Tuple
 
 import asyncio
 import json
@@ -28,12 +28,13 @@ ACTIONS = {'ask': '代问', 'greet': '问候', 'chat': '搭话', 'relay': '转�
 
 class SocialService:
     def __init__(self, service: Management, registry: StreamRegistry, memory: MemoryStore,
-                 language: SocialLanguage, bot_name: str) -> None:
+                 language: SocialLanguage, bot_name: str, bot_aliases: Iterable[str] = ()) -> None:
         self.service = service
         self.registry = registry
         self.memory = memory
         self.language = language
         self.bot_name = bot_name
+        self.bot_aliases: Tuple[str, ...] = tuple(bot_aliases)
         self.tasks = SocialTasks(service.store)
         self.contacts = SocialContacts(service, registry)
         self.locks: Dict[str, asyncio.Lock] = {}
@@ -70,7 +71,7 @@ class SocialService:
             return False
         if ctx.person.kind != 'owner' or ctx.person.id != self.registry.owner_person().id or inbound.quoted_ids:
             return False
-        intent = parse(source, self.bot_name)
+        intent = parse(source, self.bot_name, self.bot_aliases)
         if not intent or (intent.action == 'select' and not self.tasks.list(channel, 'choice')):
             return False
         identifier = self.tasks.reserve(channel, inbound.external_message_id, ctx.stream.id, intent)
