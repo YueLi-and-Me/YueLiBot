@@ -230,6 +230,17 @@ class Management:
         self.busy.add(account)
         return identifier
 
+    async def refresh_friends(self, account: str) -> Row:
+        """同步并获取指定在线账号的最新好友快照。
+
+        :param account: 当前登录的 QQ 账号。
+        :return: 最新的好友列表快照字典（含 friends、categories、version）。
+        :raises ManagementError: 账号离线、同步超时或同步失败时抛出。
+        """
+        channel = self.online(account)
+        self._contacts_changed(channel)
+        return await self._updated_friends(channel)
+
     async def _updated_friends(self, channel: Channel) -> Row:
         """等本次变更触发的刷新完成，禁止使用断线前或刷新失败的快照核对结果。"""
         try:

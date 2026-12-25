@@ -37,6 +37,7 @@ GROUP = '20001'
 class Model:
     def __init__(self) -> None:
         self.answer = '九点以后可以'
+        self.interpret_result: Row = {'action': 'ask', 'target': '小林', 'content': '最近怎么样了', 'group': False}
         self.calls: List[Row] = []
 
     async def stream(self, messages: List[Row], **kwargs: Any) -> AsyncIterator[Row]:
@@ -45,7 +46,7 @@ class Model:
         if 'question' in data:
             result = {'answer': self.answer}
         elif 'source' in data:
-            result = {'action': 'ask', 'target': '小林', 'content': '最近怎么样了', 'group': False}
+            result = dict(self.interpret_result)
         else:
             result = {'text': '主人托我问你，' + data['content'] if data['action'] == 'ask' else '你好呀。'}
         yield {'text': json.dumps(result, ensure_ascii=False)}
@@ -96,6 +97,8 @@ class Demo:
             if self.remark_effect == 'failed':
                 result['status'] = 'failed'
                 result['error'] = '改备注失败'
+            elif self.remark_effect == 'stale':
+                pass
             else:
                 self.remarks[str(params['user_id'])] = params['remark']
         else:
@@ -489,3 +492,145 @@ async def test_new_friend_without_private_access(demo: Demo) -> None:
     await demo.deliver('帮我主动加小林为好友')
     assert '还不能主动申请' in demo.sent[-1]['text']
     assert not demo.decisions
+
+
+@pytest.mark.parametrize(('source', 'target', 'remark'), [
+    ('给1624606785设置备注🐷奇', '1624606785', '🐷奇'),
+    ('小璃，帮我给1624606785设置备注🐷奇', '1624606785', '🐷奇'),
+    ('把好友1624606785的备注改成🐷奇吧', '1624606785', '🐷奇'),
+    ('修改 QQ 1624606785 的备注为「🐷奇」', 'QQ 1624606785', '🐷奇'),
+    ('给小林备注：老林', '小林', '老林'),
+    ('给小林改个备注，叫「老林，同学」', '小林', '老林，同学'),
+    ('把小林备注成林哥', '小林', '林哥'),
+    ('清除小林的备注', '小林', ''),
+    ('把1624606785的备注清空', '1624606785', ''),
+    ('给好友小林删掉备注', '小林', ''),
+    ('给小林的备注清了', '小林', ''),
+])
+def test_friend_remark_direct_phrasing(source: str, target: str, remark: str) -> None:
+    intent = parse(source, '月璃', ('小璃', '璃宝'))
+    assert intent and (intent.action, intent.target, intent.remark) == ('remark', target, remark)
+
+
+@pytest.mark.parametrize('source', [
+    '把🐷奇设成1624606785的备注',
+    '1624606785，给他改个备注🐷奇',
+    '以后把小林记成林哥，改一下备注',
+    '小林的备注不用留了，帮我清一下',
+])
+def test_friend_remark_colloquial_routes_to_interpret(source: str) -> None:
+    intent = parse(source, '月璃', ('小璃', '璃宝'))
+    assert intent and intent.action == 'interpret'
+
+
+@pytest.mark.parametrize('source', [
+    '把测试群的群备注改成老群',
+    '给测试群设置备注老群',
+    '给群号20001设置备注老群',
+    '你能给好友改备注吗？',
+    '给1624606785改备注了吗',
+    '不要给小林改备注',
+    '我给小林改了备注',
+    '明天再给小林改备注',
+    '给我设置备注哥哥',
+    '给自己改备注',
+    '给1624606785设置备注' + '奇' * 61,
+    '给1624606785设置备注🐷奇，顺便打个招呼',
+])
+def test_friend_remark_negative_cases(source: str) -> None:
+    assert parse(source, '月璃', ('小璃', '璃宝')) is None
+
+
+def test_send_message_mentioning_remark_stays_literal_or_relay() -> None:
+    literal = parse('给小林发消息：改一下备注', '月璃')
+    assert literal and (literal.action, literal.target, literal.content) == ('literal', '小林', '改一下备注')
+    relay = parse('帮我告诉小林，把备注改一下', '月璃')
+    assert relay and (relay.action, relay.target, relay.content) == ('relay', '小林', '把备注改一下')
+
+
+async def test_friend_remark_set_and_clear_end_to_end(demo: Demo) -> None:
+    demo.friends['1624606785'] = '奇奇'
+    demo.channel.private_ids.clear()
+    assert await demo.deliver('给1624606785设置备注🐷奇')
+    assert demo.remarks.get('1624606785') == '🐷奇'
+    assert '1624606785' in demo.sent[-1]['text'] and '「🐷奇」' in demo.sent[-1]['text']
+    assert demo.social.tasks.list(demo.channel)[0]['state'] == 'done'
+
+    assert await demo.deliver('把1624606785的备注清空')
+    assert demo.remarks.get('1624606785') == ''
+    assert '已清除' in demo.sent[-1]['text']
+    assert demo.social.tasks.list(demo.channel)[0]['state'] == 'done'
+
+
+async def test_friend_remark_disambiguation_and_error_states(demo: Demo) -> None:
+    demo.friends[OTHER] = '小林'
+    assert await demo.deliver('把小林的备注改成林哥')
+    assert '选择' in demo.sent[-1]['text']
+    assert await demo.deliver('选择 10003')
+    assert demo.remarks.get(OTHER) == '林哥'
+    assert '「林哥」' in demo.sent[-1]['text']
+
+    demo.remark_effect = 'failed'
+    assert await demo.deliver('给10002设置备注老林')
+    assert demo.remarks.get(FRIEND) != '老林'
+    assert demo.social.tasks.list(demo.channel)[0]['state'] == 'failed'
+
+    demo.remark_effect = 'stale'
+    assert await demo.deliver('给10002设置备注老林')
+    assert demo.social.tasks.list(demo.channel)[0]['state'] == 'unknown'
+    assert '尚未反映' in demo.sent[-1]['text']
+
+
+async def test_friend_remark_interpret_and_anti_hallucination(demo: Demo) -> None:
+    demo.friends['1624606785'] = '奇奇'
+    demo.model.interpret_result = {'action': 'remark', 'target': '1624606785', 'group': False,
+                                   'content': '', 'remark': '🐷奇', 'clear': False}
+    assert await demo.deliver('把🐷奇设成1624606785的备注')
+    assert demo.remarks.get('1624606785') == '🐷奇'
+    assert '「🐷奇」' in demo.sent[-1]['text']
+
+    # 模型编造原文里不存在的备注时必须拒绝，不能写入。
+    demo.model.interpret_result = {'action': 'remark', 'target': '1624606785', 'group': False,
+                                   'content': '', 'remark': '编造备注', 'clear': False}
+    assert await demo.deliver('把真名设成1624606785的备注')
+    assert demo.remarks.get('1624606785') == '🐷奇'
+    assert demo.social.tasks.list(demo.channel)[0]['state'] == 'failed'
+
+    # 原文没有清除语义时，即使模型误返 clear=True 也不允许误清空。
+    demo.model.interpret_result = {'action': 'remark', 'target': '1624606785', 'group': False,
+                                   'content': '', 'remark': '', 'clear': True}
+    assert await demo.deliver('把新名字设成1624606785的备注')
+    assert demo.remarks.get('1624606785') == '🐷奇'
+    assert demo.social.tasks.list(demo.channel)[0]['state'] == 'failed'
+
+    # 原文明确要求清除且模型返回 clear=True 时允许清除。
+    demo.model.interpret_result = {'action': 'remark', 'target': '1624606785', 'group': False,
+                                   'content': '', 'remark': '', 'clear': True}
+    assert await demo.deliver('1624606785的备注不用留了，帮我清一下')
+    assert demo.remarks.get('1624606785') == ''
+    assert '已清除' in demo.sent[-1]['text']
+
+
+@pytest.mark.parametrize(('source', 'action', 'target', 'content'), [
+    ('问候一下1624606785，给他说🐷奇圣诞快乐。', 'relay', '1624606785', '🐷奇圣诞快乐。'),
+    ('问候一下1624606785', 'greet', '1624606785', ''),
+    ('给1624606785问候一下', 'greet', '1624606785', ''),
+    ('去问候一下好友1624606785，祝他圣诞快乐', 'relay', '1624606785', '祝他圣诞快乐'),
+    ('问候小林，跟他说早点休息', 'relay', '小林', '早点休息'),
+])
+def test_greeting_prefix_does_not_misparse_as_ask(source: str, action: str, target: str, content: str) -> None:
+    intent = parse(source, '月璃', ('小璃', '璃宝'))
+    assert intent and (intent.action, intent.target, intent.content) == (action, target, content)
+
+
+async def test_greet_by_qq_number_with_message_end_to_end(demo: Demo) -> None:
+    demo.friends['1624606785'] = '奇奇'
+    assert await demo.deliver('问候一下1624606785，给他说🐷奇圣诞快乐。')
+    assert demo.sent[0]['user_id'] == 1624606785
+    assert demo.model.calls[-1]['action'] == 'relay'
+    assert demo.model.calls[-1]['content'] == '🐷奇圣诞快乐。'
+    assert '1624606785' in demo.sent[-1]['text']
+
+    assert await demo.deliver('给QQ：1624606785发消息：圣诞快乐')
+    assert demo.sent[-2]['user_id'] == 1624606785
+    assert demo.sent[-2]['text'] == '圣诞快乐'

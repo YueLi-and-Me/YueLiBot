@@ -18,7 +18,7 @@ def clean_name(value: str) -> str:
 
 
 def target_key(value: str) -> str:
-    return re.sub(r'^(?:QQ号?|群号|群聊|群)\s*(?=\d+$)', '', value.strip(), flags=re.I).casefold()
+    return re.sub(r'^(?:好友\s*)?(?:QQ号?|群号|群聊|群)?[\s:：]*(?=\d+$)', '', value.strip(), flags=re.I).casefold()
 
 
 def can_chat(channel: Channel, uid: str) -> bool:
@@ -74,7 +74,7 @@ class SocialContacts:
             item['name'] = clean_name(profile.get('nickname', ''))
 
     async def candidates(self, channel: Channel, intent: Intent) -> List[Row]:
-        if not intent.group and re.fullmatch(r'(?:群号|群聊|群)\s*[1-9][0-9]+', intent.target.strip()):
+        if not intent.group and re.fullmatch(r'(?:群号|群聊|群)[\s:：]*[1-9][0-9]+', intent.target.strip()):
             raise ManagementError('群号不能作为私聊号码使用。')
         key = target_key(intent.target)
         if not key or len(key) > 60 or key in ('他', '她', '他们', '大家', '所有人'):

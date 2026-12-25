@@ -23,7 +23,7 @@ from src.core.platform_io.types import InboundMessage
 logger = get_logger(__name__)
 ACTOR = '主人私聊委托'
 ACTIONS = {'ask': '代问', 'greet': '问候', 'chat': '搭话', 'relay': '转述', 'literal': '原话',
-           'approve': '同意申请', 'reject': '拒绝申请', 'interpret': '联系'}
+           'approve': '同意申请', 'reject': '拒绝申请', 'remark': '修改备注', 'interpret': '联系'}
 
 
 class SocialService:
@@ -214,6 +214,8 @@ class SocialService:
         self._verify(channel)
         if op in ('approve', 'reject'):
             return await self._approve(channel, identifier, intent, selected)
+        if op == 'remark':
+            return await self._remark(channel, identifier, intent, selected)
         check_access(channel, intent, uid)
         if op == 'ask' and self.tasks.list(channel, 'waiting', uid):
             raise ManagementError('这位好友还有一条代问没答复，请先查看委托进度或取消原任务。')
@@ -270,6 +272,31 @@ class SocialService:
         if intent.greet:
             answer += '我也发了问候。'
         return answer
+
+    async def _remark(self, channel: Channel, identifier: str, intent: Intent, selected: Row) -> str:
+        """修改或清除已有好友备注，并在同步回读核对后返回执行结果。
+
+        :param channel: 当前已认证的 QQ 账号连接。
+        :param identifier: 本次委托任务编号。
+        :param intent: 解析后的修改备注意图，remark 为空表示清除备注。
+        :param selected: 唯一匹配的好友候选记录。
+        :return: 发送给主人的结果说明文本。
+        :raises ManagementError: 备注格式不符、目标不可管理、协议端拒绝或回读未确认时抛出。
+        """
+        uid = selected['id']
+        remark = intent.remark.strip()
+        if len(remark) > 60 or '\n' in remark or '\r' in remark:
+            raise ManagementError('备注不能包含换行，且长度不能超过 60 个字。')
+        snapshot = await self.service.refresh_friends(channel.account)
+        friend = next((f for f in snapshot['friends'] if f['user_id'] == uid), None)
+        if not friend or uid == channel.account:
+            raise ManagementError('目标不是当前账号的可管理好友。')
+        await self.service.edit(channel.account, ACTOR, uid, snapshot['version'], 'remark', remark)
+        self.tasks.change(identifier, 'done')
+        display = friend['nickname'] or selected['name'] or uid
+        if remark:
+            return f'已将好友 {display}（{uid}）的备注修改为「{remark}」。'
+        return f'已清除好友 {display}（{uid}）的备注。'
 
     async def _observe(self, channel: Channel, inbound: InboundMessage, message_id: int) -> None:
         """仅匹配同账号同好友的直接答复。引用必须命中回执，普通回复须紧接代问。"""
