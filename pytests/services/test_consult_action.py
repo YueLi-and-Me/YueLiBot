@@ -220,6 +220,7 @@ def test_release_info_guidance_only_rendered_for_developer_capability(tool_mode:
         frozenset({'reply', 'recall', 'consult'}), (101,), 2, tool_mode=tool_mode,
     )
     assert 'get_release_info' not in plain
+    assert '每次只查一个完整功能名' not in plain
     assert '开发版公告中的功能只有出现在正式版发布记录后' not in plain
 
     dev = _cognition_protocol_rule(
@@ -230,6 +231,9 @@ def test_release_info_guidance_only_rendered_for_developer_capability(tool_mode:
         release_info_available=True,
     )
     assert 'get_release_info' in dev
+    assert '每次只查一个完整功能名' in dev
+    assert '指定版本单独填入 version' in dev
+    assert '不能认定该功能已发布或一定不存在' in dev
     assert '过往聊天中的开发讨论只能说明当时讨论过相关功能' in dev
     assert '开发版公告中的功能只有出现在正式版发布记录后' in dev
 
