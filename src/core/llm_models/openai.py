@@ -24,6 +24,7 @@ import httpx
 
 from .protocol import ResponseValidator, is_committing_chunk
 from .snapshot import current_candidate, record_provider_request
+from .timing import http_hooks
 from .usage import TokenUsage, normalize_usage
 
 from src.core.logging.logger import get_logger
@@ -834,7 +835,7 @@ class OpenAiChatProvider:
         # Responses 的用量由解析器从完成事件里取。
         chat_usage: Any = None
 
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
+        async with httpx.AsyncClient(**http_hooks(), timeout=self._timeout) as client:
             try:
                 async with client.stream('POST', url, headers=headers, json=body) as resp:
                     if resp.status_code != 200:

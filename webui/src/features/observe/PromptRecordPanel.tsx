@@ -24,6 +24,7 @@ import {
 } from '@/components/ui'
 import { usePromptRecords } from '@/hooks/use-prompt-records'
 import type { PromptRecordSummary } from '@/hooks/use-prompt-records'
+import { ModelTiming } from './ModelTiming'
 import { formatTokens } from '@/features/usage/usage-format'
 import { formatMessageContent, optionalText, text } from '@/lib/format'
 
@@ -167,6 +168,7 @@ export function PromptRecordPanel({ enabled }: { enabled: boolean }) {
                         />
                       </div>
 
+                      <ModelTiming attempts={detail.route} />
                       <div className="flex flex-col gap-2">
                         <p className="text-xs font-medium text-muted-foreground">请求消息</p>
                         {(detail.request?.messages ?? []).map((message, index) => (

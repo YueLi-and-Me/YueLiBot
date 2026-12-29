@@ -39,6 +39,7 @@ from .snapshot import (
     record_internal_request,
     select_candidate,
 )
+from .timing import AttemptTiming, begin_attempt, end_attempt
 from .usage import (
     AttemptOutcome,
     TokenUsage,
@@ -134,6 +135,8 @@ class _ExchangeRecord:
         """
         self.task = task
         self._started = time.monotonic()
+        self.route: List[Dict[str, Any]] = []
+        self._model = self._provider = ''
         self._text: list[str] = []
         self._reasoning: list[str] = []
         self._tool_calls: list[dict] = []
@@ -154,6 +157,7 @@ class _ExchangeRecord:
         :param provider: 选中的厂商名。
         副作用：覆盖候选记录并清空已累积的文本、推理、工具调用与用量。
         """
+        self._first_token_ms = None
         self._model = model
         self._provider = provider
         self._text.clear()
@@ -205,7 +209,7 @@ class _ExchangeRecord:
         self._error_type = error_type
         self._error = message
 
-    def write(self) -> None:
+    def write(self, *, timings_only: bool = False) -> None:
         """落盘本次调用记录。
 
         观测失败不能影响对话：这里捕获写盘异常并只记一行警告。落盘属于旁路
@@ -221,6 +225,8 @@ class _ExchangeRecord:
                 reasoning_text=''.join(self._reasoning),
                 tool_calls=self._tool_calls or None,
                 chunk_count=self._chunks,
+                route=self.route,
+                timings_only=timings_only,
                 first_token_ms=self._first_token_ms,
                 total_ms=int((time.monotonic() - self._started) * 1_000),
                 error_type=self._error_type,
@@ -234,6 +240,8 @@ class _ExchangeRecord:
             path = None
         if path is not None:
             emit('prompt_record', task=self.task, path=str(path))
+        if timings_only:
+            return
         # 同一份事实再交给控制台。活跃用户回合先收集、在轮末合并展示；视觉、
         # 摘要、日程、记忆等回合外调用没有轮末出口，完成后立即独立展示。
         # ``note_model_call`` 通过 ContextVar 判断归属并返回是否已被回合收集，
@@ -582,6 +590,9 @@ class ModelRouter:
                 async for chunk in candidate_stream:
                     exchange.observe(chunk)
                     yield chunk
+        except asyncio.CancelledError:
+            exchange.fail('aborted', '任务已取消')
+            raise
         except LlmError as exc:
             exchange.fail(exc.kind, str(exc))
             raise
@@ -662,6 +673,9 @@ class ModelRouter:
             # 默认记为被打断：调用方提前关流（GeneratorExit）与任务取消都不经过下面
             # 的 except 分支，只有正常返回与错误分支会改写它。
             attempt: UsageAttempt | None = None
+            timing = AttemptTiming(candidate.name, candidate.provider)
+            previous = begin_attempt(timing)
+            exchange.route.append(timing.data)
             outcome: AttemptOutcome = 'interrupted'
             try:
                 client = self.client(candidate)
@@ -752,6 +766,7 @@ class ModelRouter:
                         )
 
                     elapsed_ms = int((time.monotonic() - started) * 1_000)
+                    timing.data['firstTokenMs'] = elapsed_ms
                     exchange.first_token(elapsed_ms)
                     if self._slow_threshold_ms and elapsed_ms >= self._slow_threshold_ms:
                         emit(
@@ -839,6 +854,7 @@ class ModelRouter:
                     outcome = 'ok'
                     return
             except LlmError as exc:
+                timing.data['errorKind'] = exc.kind
                 # 结构化校验失败的候选已经生成完整段输出，服务商照样计费，用量照记、
                 # 结局为失败；用户打断单独记为被打断。
                 outcome = 'interrupted' if exc.kind == 'aborted' else 'failed'
@@ -881,6 +897,8 @@ class ModelRouter:
                 outcome = 'failed'
                 raise
             finally:
+                timing.finish(outcome)
+                end_attempt(previous)
                 if attempt is not None:
                     exchange.record_usage(attempt.usage)
                     attempt.settle(outcome)
@@ -914,6 +932,22 @@ class ModelRouter:
             response_format=None,
             render_params=None,
         )
+        exchange = _ExchangeRecord(self.task)
+        try:
+            return await self._run_candidates(call, exchange)
+        except asyncio.CancelledError:
+            exchange.fail('aborted', '任务已取消')
+            raise
+        except Exception as exc:
+            exchange.fail(exc.kind if isinstance(exc, LlmError) else type(exc).__name__, '')
+            raise
+        finally:
+            exchange.write(timings_only=True)
+
+    async def _run_candidates(
+        self, call: Callable[[ModelCandidate], Awaitable[T]], exchange: _ExchangeRecord,
+    ) -> T:
+        """按当前顺序尝试非流式候选，沿用流式路径的计时与故障作用域。"""
         order = self.order()
         if not order:
             raise self._no_candidate_error()
@@ -941,6 +975,9 @@ class ModelRouter:
             tried += 1
             attempt = UsageAttempt(self.task, candidate, current_plugin_origin())
             # 结局默认记为被打断：任务取消不经过 except Exception 分支。
+            timing = AttemptTiming(candidate.name, candidate.provider)
+            previous = begin_attempt(timing)
+            exchange.route.append(timing.data)
             outcome: AttemptOutcome = 'interrupted'
             collector: UsageCollector | None = None
             try:
@@ -949,6 +986,7 @@ class ModelRouter:
                     provider=candidate.provider,
                     kind=candidate.kind,
                 )
+                exchange.select(candidate.name, candidate.provider)
                 with collect_usage() as collector:
                     result = await call(candidate)
                 self._record_success(candidate)
@@ -961,6 +999,7 @@ class ModelRouter:
                 # 直接抛 RuntimeError，取 .kind 会在错误处理中触发属性异常，
                 # 掩盖真正的失败原因。
                 error_kind = exc.kind if isinstance(exc, LlmError) else type(exc).__name__
+                timing.data['errorKind'] = error_kind
                 record_attempt(
                     model=candidate.name,
                     provider=candidate.provider,
@@ -987,6 +1026,8 @@ class ModelRouter:
                     remaining=_remaining(order, index, blocked_scopes, exhausted),
                 )
             finally:
+                timing.finish(outcome)
+                end_attempt(previous)
                 if collector is not None and collector.usage is not None:
                     attempt.observe(collector.usage)
                 attempt.settle(outcome, metered=collector is not None and collector.metered)

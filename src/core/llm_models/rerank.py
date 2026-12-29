@@ -22,6 +22,7 @@ import httpx
 
 from .openai import LlmError, OpenAiChatProvider, resolve_base_url
 from .router import ModelRouter
+from .timing import http_hooks
 from .usage import report_usage
 
 from src.core.config.schema import ModelCandidate
@@ -101,7 +102,7 @@ async def request_rerank(
     }
     url = provider.request_url(_endpoint_path(provider.base_url))
     provider.record_request(url, headers, body)
-    async with httpx.AsyncClient(timeout=candidate.timeout_ms / 1000) as client:
+    async with httpx.AsyncClient(**http_hooks(), timeout=candidate.timeout_ms / 1000) as client:
         try:
             response = await client.post(url, headers=headers, json=body)
             await provider.check_response(response)

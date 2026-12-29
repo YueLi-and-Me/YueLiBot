@@ -38,6 +38,32 @@ export interface PromptRecordSummary {
   usage: RecordUsage | null
 }
 
+/** 一次 HTTP 尝试。阶段值均为独立耗时，未发生或未采集时省略。 */
+export interface ModelRequestTiming {
+  dnsMs?: number
+  tcpMs?: number
+  connectMs?: number
+  tlsMs?: number
+  headersMs?: number
+  bodyMs?: number
+  failedStage?: string
+  interruptedStage?: string
+  status?: number
+}
+
+export interface ModelAttempt {
+  model: string
+  provider: string
+  requests: ModelRequestTiming[]
+  outcome: string
+  totalMs: number
+  firstTokenMs?: number
+  errorKind?: string
+  failureScope?: string
+  remainingMs?: number
+  budgetMs?: number
+}
+
 /** 单份记录的完整内容，对应后端 /prompt-records/{task}/{name} 响应。 */
 export interface PromptRecordDetail {
   at?: string
@@ -61,6 +87,7 @@ export interface PromptRecordDetail {
   }
   response?: { text?: unknown; reasoning?: unknown; toolCalls?: unknown[] | null; chunks?: number }
   attempts?: unknown[]
+  route?: ModelAttempt[]
   error?: { type?: string; message?: unknown } | null
 }
 

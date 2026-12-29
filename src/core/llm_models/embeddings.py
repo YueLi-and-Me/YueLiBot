@@ -16,6 +16,7 @@ import math
 import httpx
 
 from .openai import LlmError, OpenAiChatProvider, resolve_base_url
+from .timing import http_hooks
 from .usage import report_usage
 
 from src.core.config.schema import ModelCandidate
@@ -156,7 +157,7 @@ async def request_embeddings(candidate: ModelCandidate, items: List[EmbedInput])
         timeout_ms=candidate.timeout_ms,
     )
     headers = provider.request_headers()
-    async with httpx.AsyncClient(timeout=candidate.timeout_ms / 1000) as client:
+    async with httpx.AsyncClient(**http_hooks(), timeout=candidate.timeout_ms / 1000) as client:
         async def post(path: str, body: Dict) -> Dict:
             """发送一次向量请求并校验响应。
 

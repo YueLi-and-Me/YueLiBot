@@ -366,6 +366,8 @@ def dump_exchange(
     error_type: str = '',
     error: str = '',
     usage: Dict[str, int] | None = None,
+    route: List[Dict[str, Any]] | None = None,
+    timings_only: bool = False,
 ) -> Path | None:
     """把一次模型调用的请求与产出写成分阶段 JSON 记录。
 
@@ -414,6 +416,7 @@ def dump_exchange(
             # 保留完整候选字段是为了能看出 kind（厂商协议类型）。
             'candidate': deepcopy(state.get('candidate')),
         },
+        'route': deepcopy(route or []),
         'timing': {
             'firstTokenMs': first_token_ms,
             'totalMs': total_ms,
@@ -434,10 +437,14 @@ def dump_exchange(
         },
         # 候选切换过程；成功记录里非空说明这次是换了候选才成的。
         'attempts': deepcopy(state.get('attempts') or []),
-        'providerRequest': deepcopy(state.get('provider_request')),
+        'providerRequest': None if timings_only else deepcopy(state.get('provider_request')),
         'error': {'type': error_type, 'message': error} if error_type else None,
     }
 
+    if timings_only:
+        # 向量、重排、语音等非流式任务只保留指标，不落原始错误正文、输入或二进制产物。
+        payload['attempts'] = []
+        payload['error'] = {'type': error_type, 'message': ''} if error_type else None
     directory = _exchange_directory / _task_directory_name(task)
     directory.mkdir(parents=True, exist_ok=True)
     stream_id = internal_request.get('streamId')
