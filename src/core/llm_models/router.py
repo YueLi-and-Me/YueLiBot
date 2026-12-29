@@ -23,7 +23,7 @@ import time
 import httpx
 
 from .connections import ModelConnectionPool
-from .budget import TurnBudgetExpired, current_budget
+from .budget import TurnBudgetExpired, current_budget, retrieval_limit
 from .openai import (
     LlmError,
     MissingToolCallError,
@@ -669,6 +669,8 @@ class ModelRouter:
             budget = current_budget()
             if budget is not None and budget.timer.expired():
                 exchange.fail('budget', '实时对话回合超时')
+            elif (window := retrieval_limit()) is not None and window[0].expired():
+                exchange.fail('retrieval', '实时辅助检索超时')
             else:
                 exchange.fail('aborted', '任务已取消')
             raise
@@ -761,6 +763,9 @@ class ModelRouter:
             timing = AttemptTiming(candidate.name, candidate.provider, self._pool, candidate)
             if budget is not None:
                 timing.data.update(budgetMs=budget.limit_ms, remainingMs=budget.remaining_ms())
+            window = retrieval_limit()
+            if window is not None:
+                timing.data['retrievalMs'] = window[1]
             timing.has_alternative = _remaining(order, index, blocked_scopes, exhausted) > 0
             previous = begin_attempt(timing)
             exchange.route.append(timing.data)
@@ -978,6 +983,8 @@ class ModelRouter:
             finally:
                 if budget is not None and budget.timer.expired():
                     timing.data.update(errorKind='budget', failureScope='turn')
+                elif window is not None and window[0].expired():
+                    timing.data.update(errorKind='retrieval', failureScope='request')
                 timing.finish(outcome)
                 end_attempt(previous)
                 if attempt is not None:
@@ -1020,6 +1027,8 @@ class ModelRouter:
             budget = current_budget()
             if budget is not None and budget.timer.expired():
                 exchange.fail('budget', '实时对话回合超时')
+            elif (window := retrieval_limit()) is not None and window[0].expired():
+                exchange.fail('retrieval', '实时辅助检索超时')
             else:
                 exchange.fail('aborted', '任务已取消')
             raise
@@ -1069,6 +1078,9 @@ class ModelRouter:
             timing = AttemptTiming(candidate.name, candidate.provider, self._pool, candidate)
             if budget is not None:
                 timing.data.update(budgetMs=budget.limit_ms, remainingMs=budget.remaining_ms())
+            window = retrieval_limit()
+            if window is not None:
+                timing.data['retrievalMs'] = window[1]
             timing.has_alternative = _remaining(order, index, blocked_scopes, exhausted) > 0
             previous = begin_attempt(timing)
             exchange.route.append(timing.data)
@@ -1120,6 +1132,8 @@ class ModelRouter:
             finally:
                 if budget is not None and budget.timer.expired():
                     timing.data.update(errorKind='budget', failureScope='turn')
+                elif window is not None and window[0].expired():
+                    timing.data.update(errorKind='retrieval', failureScope='request')
                 timing.finish(outcome)
                 end_attempt(previous)
                 if collector is not None and collector.usage is not None:

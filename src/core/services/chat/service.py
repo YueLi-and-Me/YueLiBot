@@ -211,6 +211,7 @@ from .mind import MindLogMixin
 from .outbound import OutboundDispatchMixin, _send_ref_content_hash
 from .profiles import PersonProfileMixin
 from .reply_context import ReplyContext, check_draft
+from .retrieval import current_retrieval, turn_retrieval
 from .scene import SceneObservationMixin
 from .helpers import (
     _emoji_history_markup,
@@ -892,7 +893,11 @@ class ChatService(
         :return: 小端 float32 packed 向量；服务禁用或调用失败时为 ``None``。
         副作用：向量服务启用时发起一次 embedding 请求。
         """
-        return await self._vector.embed_query(text)
+        retrieval = current_retrieval()
+        if retrieval is None:
+            return await self._vector.embed_query(text)
+        # 认知工具有独立超时。一个等待者被取消时，其他等待者仍可取得同一向量。
+        return await asyncio.shield(retrieval.start(self._vector, text))
 
     async def ensure_schedule(self, now: int | None = None) -> None:
         """确保指定时间对应的日程已经可用。
@@ -2130,7 +2135,8 @@ class ChatService(
             limit = self._cfg.conversation_agent.turn_timeout_ms
             try:
                 async with turn_budget(limit) as deadline:
-                    await _run()
+                    async with turn_retrieval(deadline, self._cfg.conversation_agent.retrieval_timeout_ms):
+                        await _run()
             except TurnBudgetExpired:
                 if control.interrupted or cancel_event.is_set():
                     return
@@ -3703,6 +3709,11 @@ class ChatService(
                 selectable_message_ids=tuple(msg.message_id for msg in forced),
             )
         gate_inputs = self._agent_gate_inputs(frame, batch_gate)
+        # 只有已经确定必须回复的首轮才提前计算向量。可沉默的群聊等动作确认，
+        # 权限过滤和事实强化仍在目标确定之后进行，复核复用同一查询。
+        retrieval = current_retrieval()
+        if retrieval is not None and self._split_replyer and feedback is None and frame.disposition == 'force':
+            retrieval.start(self._vector, prepared.query)
         protocol_text = self._render_agent_protocol(frame, protocol_batch, context, priority_ids, budget=budget)
         capabilities = ReplyContext(
             review=confirm,

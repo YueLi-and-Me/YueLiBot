@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from typing import AsyncIterator, Optional
+from typing import AsyncIterator, Iterator, Optional, Tuple
 
 import asyncio
 import weakref
@@ -73,3 +73,20 @@ async def turn_budget(limit_ms: int) -> AsyncIterator[TurnBudget]:
         raise TurnBudgetExpired from exc
     finally:
         _active.reset(token)
+
+
+_retrieval: ContextVar[Optional[Tuple[asyncio.Timeout, int]]] = ContextVar('retrieval_window', default=None)
+
+
+@contextmanager
+def retrieval_window(timer: asyncio.Timeout, limit_ms: int) -> Iterator[None]:
+    """给辅助任务标注独立时限，供模型观察记录区分用户取消和检索窗口到期。"""
+    token = _retrieval.set((timer, limit_ms))
+    try:
+        yield
+    finally:
+        _retrieval.reset(token)
+
+
+def retrieval_limit() -> Optional[Tuple[asyncio.Timeout, int]]:
+    return _retrieval.get()

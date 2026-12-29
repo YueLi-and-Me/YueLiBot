@@ -8,6 +8,7 @@
 由 ``ChatService`` 继承，依赖它的 ``_memory`` / ``_persona`` / ``_models`` 等属性。
 """
 
+from contextlib import nullcontext
 from datetime import date, datetime
 from typing import Any, List, Sequence
 
@@ -30,6 +31,7 @@ from src.core.agent.jargon import lookup_jargon
 from src.core.agent.profile import profiles_for_injection
 from src.core.agent.prompt import ItemProtocol, build_itemized_system_prompt, build_system_prompt
 from src.core.agent.regex_rule import RuleMatch, match_regex_rules
+from src.core.llm_models.budget import retrieval_window
 from src.core.llm_models.openai import LlmError
 from src.core.llm_models.snapshot import dump as dump_llm_request
 from src.core.logging.logger import get_logger
@@ -48,6 +50,7 @@ from src.core.services.maintenance.memory_feedback import register_prompt_entrie
 
 from .helpers import _facts_for_prompt
 from .mind import MindEntry, render_mind_line
+from .retrieval import current_retrieval
 from .state import _PreparedTurnContext, _RetrievalTrace
 
 logger = get_logger(__name__)
@@ -132,17 +135,23 @@ class ContextBuildMixin:
         self._mark_stage(context, EXPRESSION)
         try:
             # 只把最近历史传给选择器，避免表达习惯选择占用完整上下文预算。
-            deadline = asyncio.timeout(EXPRESSION_WAIT_SECONDS if self._split_replyer else None)
+            retrieval = current_retrieval()
+            seconds = EXPRESSION_WAIT_SECONDS if self._split_replyer else None
+            if retrieval is not None:
+                available = retrieval.allowance_ms() / 1000
+                seconds = min(seconds, available) if seconds is not None else available
+            deadline = asyncio.timeout(seconds)
             async with deadline:
-                picked = await self._expression_selector.select(
-                    query, history[-8:], pool, signal=signal,
-                    responded=responded, reference=reference,
-                )
+                with retrieval_window(deadline, int(seconds * 1000)) if seconds is not None else nullcontext():
+                    picked = await self._expression_selector.select(
+                        query, history[-8:], pool, signal=signal,
+                        responded=responded, reference=reference,
+                    )
         except TimeoutError:
             if not deadline.expired():
                 raise
             trace.emit('expression_select', source='timeout', count=0, pool=len(pool), total=total,
-                       limitSeconds=EXPRESSION_WAIT_SECONDS)
+                       limitSeconds=seconds)
             return []
         except LlmError as exc:
             if exc.kind == 'aborted':
@@ -825,9 +834,9 @@ class ContextBuildMixin:
         )
         if self._expression_selector is None:
             samples = await selection
-            query_embedding = await self._vector.embed_query(prepared.query)
+            query_embedding = await self._embed_query(prepared.query)
         else:
-            embedding_task = asyncio.create_task(self._vector.embed_query(prepared.query))
+            embedding_task = asyncio.create_task(self._embed_query(prepared.query))
             expression_task = asyncio.create_task(selection)
             try:
                 query_embedding, samples = await asyncio.gather(embedding_task, expression_task)
@@ -839,7 +848,7 @@ class ContextBuildMixin:
         limit = int(tuned_value('fact_recall_limit', self._fact_recall_limit))
         candidates: list[RecalledFact] = list(prepared.fact_candidates)
         if query_embedding is not None:
-            # 稠密通道只在这里接入：查询向量是确认回复之后才取的，决策阶段的候选
+            # 稠密通道只在这里接入：查询向量即使提前算好，也不进入决策阶段的候选
             # 池只有词面一路。稠密候选不经过组装期的分数百分位截尾——那道阈值按
             # 词面阶段分计算，稠密候选的词面分天然偏低，进去就会被整批截掉。
             candidates.extend(self.memory.dense_fact_candidates(

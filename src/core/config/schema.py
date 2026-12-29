@@ -185,6 +185,8 @@ class ConversationAgentConfig(BaseModel):
     review_after_reply: bool = False
     # 检索、决策、工具、回复和可选复核共用，已经开始的投递不能被超时截断。
     turn_timeout_ms: int = Field(default=45_000, ge=1_000, le=300_000)
+    # 查询向量与可选表达选择独立限时，词面检索与必要的工具查证不受此项截断。
+    retrieval_timeout_ms: int = Field(default=3_000, ge=100, le=30_000)
     # 对方发完最后一条消息后安静多久才开始回复，单位为秒，取值 0～10。
     #
     # QQ 里图片、视频常与「@她 看这个」分两条发，间隔一秒左右；等发送者停一下再开始，

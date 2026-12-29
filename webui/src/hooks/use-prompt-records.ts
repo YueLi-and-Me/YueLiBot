@@ -53,6 +53,7 @@ export interface ModelRequestTiming {
 }
 
 export interface ModelAttempt {
+  retrievalMs?: number
   poolMs?: number
   model: string
   provider: string
