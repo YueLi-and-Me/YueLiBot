@@ -93,6 +93,7 @@ MODULE_COLORS: Dict[str, Tuple[str, bool]] = {
     "db.migrations.v36_to_v37": ("#ffd75f", False),
     # 模型
     "llm_models.router": ("#00ffff", True),
+    "llm_models.connections": ("#5fd7ff", False),
     "llm_models.embeddings": ("#5fafff", False),
     "llm_models.responses": ("#5fd7ff", False),
     "llm_models.openai": ("#00d7d7", False),
@@ -108,6 +109,7 @@ MODULE_COLORS: Dict[str, Tuple[str, bool]] = {
     "services.maintenance.vector": ("#af87ff", True),
     # 业务
     "services.chat.service": ("#5fff5f", True),
+    "services.chat.retrieval": ("#87d7af", False),
     "services.chat.background": ("#5fd75f", False),
     "services.chat.context_build": ("#87ff87", False),
     "services.chat.group_observe": ("#5fd7af", False),
@@ -214,6 +216,7 @@ MODULE_ALIASES: Dict[str, str] = {
     "db.migrations.v35_to_v36": "迁移v35→v36",
     "db.migrations.v36_to_v37": "迁移v36→v37",
     "llm_models.router": "模型路由",
+    "llm_models.connections": "模型连接",
     "llm_models.embeddings": "向量协议",
     "llm_models.responses": "Responses 协议",
     "llm_models.openai": "模型连接",
@@ -228,6 +231,7 @@ MODULE_ALIASES: Dict[str, str] = {
     "memory.import_center": "导入中心",
     "services.maintenance.vector": "向量召回",
     "services.chat.service": "对话",
+    "services.chat.retrieval": "实时检索",
     "services.chat.background": "对话后台队列",
     "services.chat.context_build": "上下文组装",
     "services.chat.group_observe": "群聊观察",
