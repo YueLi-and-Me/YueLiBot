@@ -1073,6 +1073,11 @@ def main() -> None:
 
     lifecycle.register('storage', _storage_startup, _storage_shutdown)
 
+    async def _model_http_startup() -> None:
+        """模型客户端按需建立，关闭次序先于存储、晚于模型使用者。"""
+
+    lifecycle.register('model_http', _model_http_startup, routers.aclose)
+
     # 开发者命令的注册集中在这里：/version 要拿本次运行的实际路径，模块导入期拿不到
     # （自定义 --data-dir / --config-path 时会读到另一份）。
     # 注册只是往进程内目录里追加条目，是否响应由通道按 [developer] 与 owner 判定。

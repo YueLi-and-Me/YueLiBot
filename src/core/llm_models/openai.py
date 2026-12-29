@@ -16,6 +16,7 @@ from __future__ import annotations
 from contextlib import aclosing
 from typing import Any, AsyncIterator, Dict, List, Literal
 from urllib.parse import urlencode
+
 import asyncio
 import json
 import re
@@ -24,7 +25,8 @@ import httpx
 
 from .protocol import ResponseValidator, is_committing_chunk
 from .snapshot import current_candidate, record_provider_request
-from .timing import has_alternative, http_hooks
+from .connections import model_client
+from .timing import current_attempt, has_alternative
 from .usage import TokenUsage, normalize_usage
 
 from src.core.logging.logger import get_logger
@@ -835,13 +837,14 @@ class OpenAiChatProvider:
         # Responses 的用量由解析器从完成事件里取。
         chat_usage: Any = None
 
-        async with httpx.AsyncClient(**http_hooks(), timeout=self._timeout) as client:
+        async with model_client(self._timeout) as client:
             try:
                 async with client.stream('POST', url, headers=headers, json=body) as resp:
                     if resp.status_code != 200:
                         await self.check_response(resp)
 
-                    async for line in resp.aiter_lines():
+                    lines = resp.aiter_lines()
+                    async for line in lines:
                         if signal and signal.is_set():
                             raise LlmError('aborted', '生成已中断')
                         # SSE 解析器同时识别文本、推理字段和 [DONE] 标记。
@@ -861,6 +864,16 @@ class OpenAiChatProvider:
                         else:
                             chunk = _parse_sse_line(line, self._reasoning_parse_mode)
                         if chunk == 'done':
+                            # SSE 结束标记可能早于 HTTP 消息结束。只在共享连接时短暂读取尾部，
+                            # 避免正常的完整请求被当作半途关闭，挂住的尾流则随响应关闭回收。
+                            attempt = current_attempt()
+                            if attempt is not None and attempt.pool is not None:
+                                try:
+                                    async with asyncio.timeout(0.15):
+                                        async for _ in lines:
+                                            pass
+                                except (TimeoutError, httpx.TransportError) as exc:
+                                    logger.debug('模型流已完成，尾部连接未复用', reason=type(exc).__name__)
                             if responses_parser is not None and responses_parser.final_text:
                                 if tag_parser is None:
                                     yield {'text': responses_parser.final_text}

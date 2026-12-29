@@ -16,7 +16,7 @@ import uuid
 
 from src.core.config.schema import ModelCandidate
 from src.core.llm_models.router import ModelRouter
-from src.core.llm_models.timing import http_hooks
+from src.core.llm_models.connections import model_client
 from src.core.logging.logger import get_logger
 from src.core.platform_io.voice import MAX_VOICE_BYTES
 
@@ -187,7 +187,7 @@ class TtsService:
         :raises httpx.HTTPError: 网络请求失败时由客户端抛出。
         """
 
-        async with httpx.AsyncClient(**http_hooks(), timeout=30.0) as client:
+        async with model_client(30.0) as client:
             headers: dict = {'Content-Type': 'application/json'}
             if candidate.api_key:
                 # 仅为当前候选组装认证头，避免路由切换时复用其他提供者的凭据。
@@ -246,7 +246,7 @@ class TtsService:
             },
             'request': {'reqid': str(uuid.uuid4()), 'text': text, 'operation': 'query'},
         }
-        async with httpx.AsyncClient(**http_hooks(), timeout=30.0) as client:
+        async with model_client(30.0) as client:
             resp = await client.post(
                 f'{base}/api/v1/tts',
                 headers={

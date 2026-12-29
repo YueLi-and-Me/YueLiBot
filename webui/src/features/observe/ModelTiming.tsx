@@ -11,7 +11,7 @@ const labels: Record<string, string> = {
   provider: '厂商连接', account: '账户', model: '当前模型', family: '同厂商同族模型',
   task: '当前任务', turn: '本次对话', request: '本次请求', dns: '域名解析',
   tcp: 'TCP 连接', tls: 'TLS 握手', headers: '等待响应头', body: '读取响应', connect: '建立连接',
-  timeout: '超时', billing: '余额或额度不足', quota: '限流或配额限制', auth: '鉴权失败',
+  pool: '连接池等待超时', timeout: '超时', billing: '余额或额度不足', quota: '限流或配额限制', auth: '鉴权失败',
   network: '网络错误', blocked: '内容受限', format: '格式错误', toolcall: '工具调用无效',
   budget: '回合预算用尽', unknown: '未知错误',
 }
@@ -25,6 +25,7 @@ function NetworkRow({ request, index }: { request: ModelRequestTiming; index: nu
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
       <span>请求 {index + 1}{request.status ? ` · HTTP ${request.status}` : ''}</span>
+      {request.reused && <span>复用连接</span>}
       {stages.map(([key, title]) => {
         const value = request[key]
         return value === undefined ? null : <span key={key}>{title} {duration(value)}</span>
@@ -48,6 +49,7 @@ export function ModelTiming({ attempts }: { attempts?: ModelAttempt[] }) {
               {attempt.errorKind && ` · ${labels[attempt.errorKind] ?? attempt.errorKind}`}
               {attempt.failureScope && `（${labels[attempt.failureScope] ?? attempt.failureScope}）`}
             </span>
+            {attempt.poolMs !== undefined && <span>连接池等待 {duration(attempt.poolMs)}</span>}
             {attempt.firstTokenMs !== undefined && <span>首字 {duration(attempt.firstTokenMs)}</span>}
             <span>共 {duration(attempt.totalMs)}</span>
             {attempt.remainingMs !== undefined && attempt.budgetMs !== undefined && (

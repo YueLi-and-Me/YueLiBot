@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 from contextvars import ContextVar
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import asyncio
 import socket
 import time
+
+if TYPE_CHECKING:
+    from .connections import ModelConnectionPool
+
+    from src.core.config.schema import ModelCandidate
 
 
 def elapsed_ms(start: float) -> int:
@@ -18,13 +23,18 @@ def elapsed_ms(start: float) -> int:
 class AttemptTiming:
     """同一候选可能重试或分批发送多个请求。只保留计时、分类和状态码。"""
 
-    def __init__(self, model: str, provider: str) -> None:
+    def __init__(self, model: str, provider: str, pool: Optional[ModelConnectionPool] = None,
+                 candidate: Optional[ModelCandidate] = None) -> None:
+        self.pool = pool
+        self.candidate = candidate
         self.started = time.monotonic()
         self.has_alternative = False
         self.requests: List[Dict[str, Any]] = []
         self.data: Dict[str, Any] = {'model': model, 'provider': provider, 'requests': self.requests}
 
     def finish(self, outcome: str) -> None:
+        self.pool = None
+        self.candidate = None
         self.data.update(outcome=outcome, totalMs=elapsed_ms(self.started))
 
     async def attach(self, request: Any) -> None:
@@ -32,10 +42,14 @@ class AttemptTiming:
         row: Dict[str, Any] = {}
         self.requests.append(row)
         request.extensions['trace'] = HttpTiming(row).trace
+        request.extensions['model_timing'] = row
 
     async def response(self, response: Any) -> None:
-        if self.requests:
-            self.requests[-1]['status'] = response.status_code
+        row = response.request.extensions.get('model_timing')
+        if row is not None:
+            row['status'] = response.status_code
+            if 'network_stream' in response.extensions:
+                row['reused'] = 'tcpMs' not in row and 'connectMs' not in row
 
 
 _current: ContextVar[Optional[AttemptTiming]] = ContextVar('model_attempt', default=None)
@@ -58,12 +72,26 @@ def has_alternative() -> bool:
     return attempt is not None and 'outcome' not in attempt.data and attempt.has_alternative
 
 
-def http_hooks() -> Dict[str, Any]:
-    """非模型 HTTP 客户端和未经过路由的调用不启用网络追踪。"""
+def current_attempt() -> Optional[AttemptTiming]:
+    """长寿命客户端在实际请求时寻找所属候选，不捕获创建客户端的那一轮。"""
     attempt = _current.get()
-    if attempt is None or 'outcome' in attempt.data:
-        return {}
-    return {'event_hooks': {'request': [attempt.attach], 'response': [attempt.response]}}
+    return attempt if attempt is not None and 'outcome' not in attempt.data else None
+
+
+async def _request(request: Any) -> None:
+    attempt = current_attempt()
+    if attempt is not None:
+        await attempt.attach(request)
+
+
+async def _response(response: Any) -> None:
+    attempt = current_attempt()
+    if attempt is not None:
+        await attempt.response(response)
+
+
+def http_hooks() -> Dict[str, Any]:
+    return {'event_hooks': {'request': [_request], 'response': [_response]}} if current_attempt() else {}
 
 
 # httpcore 的 connect_tcp 包含系统解析。只在实际建连区间观察当前循环的解析，

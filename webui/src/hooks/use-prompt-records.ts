@@ -40,6 +40,7 @@ export interface PromptRecordSummary {
 
 /** 一次 HTTP 尝试。阶段值均为独立耗时，未发生或未采集时省略。 */
 export interface ModelRequestTiming {
+  reused?: boolean
   dnsMs?: number
   tcpMs?: number
   connectMs?: number
@@ -52,6 +53,7 @@ export interface ModelRequestTiming {
 }
 
 export interface ModelAttempt {
+  poolMs?: number
   model: string
   provider: string
   requests: ModelRequestTiming[]

@@ -96,11 +96,14 @@ async def run_selftest(cfg: Any) -> int:
             cfg=cfg,
         )
 
-        # 三条链路分别验证对话、摘要和纯编排状态；缺少模型时由子检查报告跳过。
-        chat_ok = await _check_chat(chat, chat_provider, events)
-        reflect_ok = await _check_reflect(chat, summary_provider)
-        aware_ok = await _check_aware(chat, cfg, _push_event, ActivityTimeline(db))
-        return 0 if (chat_ok and reflect_ok and aware_ok) else 1
+        try:
+            # 三条链路分别验证对话、摘要和纯编排状态；缺少模型时由子检查报告跳过。
+            chat_ok = await _check_chat(chat, chat_provider, events)
+            reflect_ok = await _check_reflect(chat, summary_provider)
+            aware_ok = await _check_aware(chat, cfg, _push_event, ActivityTimeline(db))
+            return 0 if (chat_ok and reflect_ok and aware_ok) else 1
+        finally:
+            await routers.aclose()
     finally:
         close_event_store()
         shutil.rmtree(tmp, ignore_errors=True)

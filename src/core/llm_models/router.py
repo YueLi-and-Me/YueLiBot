@@ -22,6 +22,7 @@ import time
 
 import httpx
 
+from .connections import ModelConnectionPool
 from .budget import TurnBudgetExpired, current_budget
 from .openai import (
     LlmError,
@@ -352,7 +353,7 @@ def _failure_scope(exc: Exception, timing: AttemptTiming) -> str:
     row = timing.requests[-1] if timing.requests else {}
     kind = exc.kind if isinstance(exc, LlmError) else type(exc).__name__
     cause = exc.__cause__ or exc
-    if kind == 'aborted':
+    if kind in ('aborted', 'pool'):
         return 'request'
     if isinstance(exc, LlmError) and (exc.account_exhausted or exc.code.casefold() == 'invalid_api_key'):
         return 'account'
@@ -383,7 +384,8 @@ class ModelRouter:
                  strategy: str = 'sequential',
                  health: ProviderHealth | None = None,
                  first_token_timeout_ms: int = 30_000,
-                 slow_threshold_ms: int = 8_000) -> None:
+                 slow_threshold_ms: int = 8_000,
+                 pool: ModelConnectionPool | None = None) -> None:
         """创建一个任务级模型路由器。
 
         :param task: 任务名称。
@@ -396,6 +398,7 @@ class ModelRouter:
         副作用：复制候选序列并初始化客户端缓存，不建立模型连接。
         """
         self.task = task
+        self._pool = pool
         self._candidates = list(candidates)
         self._strategy = strategy
         self._health = health or ProviderHealth()
@@ -755,7 +758,7 @@ class ModelRouter:
             budget = current_budget()
             if budget is not None:
                 budget.check()
-            timing = AttemptTiming(candidate.name, candidate.provider)
+            timing = AttemptTiming(candidate.name, candidate.provider, self._pool, candidate)
             if budget is not None:
                 timing.data.update(budgetMs=budget.limit_ms, remainingMs=budget.remaining_ms())
             timing.has_alternative = _remaining(order, index, blocked_scopes, exhausted) > 0
@@ -1063,7 +1066,7 @@ class ModelRouter:
             budget = current_budget()
             if budget is not None:
                 budget.check()
-            timing = AttemptTiming(candidate.name, candidate.provider)
+            timing = AttemptTiming(candidate.name, candidate.provider, self._pool, candidate)
             if budget is not None:
                 timing.data.update(budgetMs=budget.limit_ms, remainingMs=budget.remaining_ms())
             timing.has_alternative = _remaining(order, index, blocked_scopes, exhausted) > 0
@@ -1157,6 +1160,7 @@ class ModelRouters:
         副作用：为每个任务各创建一个 `ModelRouter`，共享同一份 `ProviderHealth`，不发起模型请求。
         :raises AttributeError: 配置缺少路由字段时传播属性错误。
         """
+        self.pool = ModelConnectionPool()
         self.health = ProviderHealth()
         routing = config.routing
         self.chat = self._build('chat', routing.chat)
@@ -1207,7 +1211,12 @@ class ModelRouters:
             self.health,
             routing.first_token_timeout_ms,
             routing.slow_threshold_ms,
+            self.pool,
         )
+
+    async def aclose(self) -> None:
+        """由运行时在各模型使用者退出后释放连接。"""
+        await self.pool.aclose()
 
     def apply_config(self, config: Config) -> None:
         """热更新文字任务路由；媒体、向量和重排任务仍由各自的启动装配管理。
@@ -1215,6 +1224,7 @@ class ModelRouters:
         :param config: 完整校验后的运行时配置。
         副作用：文字任务后续请求使用新候选和连接参数，保留路由对象及在途请求。
         """
+        changed = False
         for router, routing in (
             (self.chat, config.routing.chat),
             (self.proactive, config.routing.proactive),
@@ -1226,7 +1236,10 @@ class ModelRouters:
             (self.scene, config.routing.scene),
             (self.memory, config.routing.memory),
         ):
+            changed = changed or router.candidates != list(routing.candidates)
             router.apply_config(routing)
+        if changed:
+            self.pool.retire()
 
     def all_candidates(self) -> List[ModelCandidate]:
         """返回全部任务路由里出现过的候选，同名模型只取第一次出现的那条。
