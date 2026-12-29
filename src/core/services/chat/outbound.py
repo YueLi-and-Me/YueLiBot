@@ -135,16 +135,14 @@ class OutboundDispatchMixin:
             sink.pending_say = [event]
             return []
         if isinstance(event, TextEvent):
-            # 在完整台词判重前统一处理，保证分片输出、语音、记忆和 QQ 使用同一份正文。
-            value = clean_say_text(event.value)
-            if value:
-                sink.pending_say.append(TextEvent(value=value))
+            sink.pending_say.append(event)
             return []
         if not isinstance(event, SayEndEvent):
             return [event]
         pending = sink.pending_say
         sink.pending_say = []
-        text = ''.join(item.value for item in pending if isinstance(item, TextEvent)).strip()
+        # 破折号可能跨分片，整句拼好再清理和判重，保证桌面、语音、记忆和 QQ 正文一致。
+        text = clean_say_text(''.join(item.value for item in pending if isinstance(item, TextEvent)))
         # 来源标签仅供模型判断身份。完整气泡组装后再检查，防止标签跨流式分片泄露。
         if sink.context.stream.platform == 'qq' and sink.context.stream.kind == 'group':
             if re.search(r'\[QQ=[^\]]+ 身份=(?:主人|群成员)\]', text) or any(
@@ -166,7 +164,7 @@ class OutboundDispatchMixin:
         sink.say_markup.append(f'<say{attrs}>{text}</say>')
         sink.say_texts.append(text)
         sink.say_voices.append(head.delivery == 'voice')
-        return [*pending, event]
+        return [head, TextEvent(value=text), event]
 
     def _record_assistant_reply(self, context: ConversationContext, turn: int, markup: str) -> int | None:
         """保存通过护栏的正文，并在现有账本建立消息与回合的明确关联。"""

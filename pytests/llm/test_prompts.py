@@ -104,6 +104,7 @@ def test_main_prompt_separates_configured_personality_and_fixed_rules() -> None:
     assert '# 你是谁' in prompt
     assert '# 说话风格' in prompt
     assert '# 事实纪律' in prompt
+    assert '日常聊天不用破折号' in prompt
     assert '# 输出格式' in prompt
     assert TEST_PERSONALITY in prompt
     assert TEST_REPLY_STYLE in prompt

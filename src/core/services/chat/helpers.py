@@ -10,7 +10,9 @@
 from __future__ import annotations
 
 from html import escape
-from typing import Sequence
+from typing import Match, Sequence
+
+import re
 
 from src.core.agent.parser import (
     ResponseParser,
@@ -79,11 +81,32 @@ def _facts_for_prompt(
 
 # 只处理月璃的台词，普通圆括号、原话使用的双引号以及用户发来的文本保持原样。
 _CORNER_QUOTES = str.maketrans('', '', '「」『』')
+# 跳过引文、代码和网址，只处理台词中用来停顿的长横线。
+_SAY_DASH = re.compile(
+    r'“[^”]*”|"[^"\n]*"|`[^`]*`|https?://[^\s，。！？]+'
+    r'|(?P<dash>[ \t　]*(?:[—―⸺][ \t　]*)+)'
+)
+_PAUSE_MARKS = '，,。.!！?？、；;：:…～~\r\n'
+
+
+def _replace_say_dash(match: Match[str]) -> str:
+    if match['dash'] is None:
+        return match[0]
+    text = match.string
+    if match.start() == 0 or match.end() == len(text):
+        return ''
+    left, right = text[match.start() - 1], text[match.end()]
+    if left.isdigit() and right.isdigit():
+        return match[0]
+    if left in _PAUSE_MARKS or right in _PAUSE_MARKS:
+        return ''
+    return '，'
 
 
 def clean_say_text(text: str) -> str:
-    """移除装饰性的直角引号，不额外补括号或其他标点。"""
-    return text.translate(_CORNER_QUOTES)
+    """按完整台词移除装饰性直角引号，合并破折号表示的停顿。"""
+    text = text.translate(_CORNER_QUOTES)
+    return _SAY_DASH.sub(_replace_say_dash, text).strip()
 
 
 def _extract_lines(raw: str) -> list[dict] | None:
@@ -104,10 +127,11 @@ def _extract_lines(raw: str) -> list[dict] | None:
             if e.delivery == 'voice':
                 cur['delivery'] = 'voice'
         elif isinstance(e, TextEvent) and cur is not None:
-            cur['text'] += clean_say_text(e.value)
+            cur['text'] += e.value
         elif isinstance(e, SayEndEvent) and cur is not None:
-            if cur['text'].strip():
-                lines.append({**cur, 'text': cur['text'].strip()})
+            cur['text'] = clean_say_text(cur['text'])
+            if cur['text']:
+                lines.append(cur)
             cur = None
     return lines if lines else None
 

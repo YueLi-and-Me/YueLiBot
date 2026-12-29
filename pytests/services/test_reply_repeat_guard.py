@@ -213,10 +213,11 @@ async def test_desktop_text_and_audio_wait_for_guard(harness) -> None:
     await chat._consume_events(parser.push('<say>心虚了是吧'), sink)
     assert pushed == []
     assert spoken == []
-    await chat._consume_events(parser.push('</say><say>截图还有新的线索</say>'), sink)
-    assert spoken == ['截图还有新的线索']
+    await chat._consume_events(parser.push('</say><say>等一下—'), sink)
+    await chat._consume_events(parser.push('—截图还有新的线索</say>'), sink)
+    assert spoken == ['等一下，截图还有新的线索']
     visible = [p['event']['value'] for channel, p, _ in pushed if channel == 'chat.event' and p['event']['type'] == 'text']
-    assert visible == ['截图还有新的线索']
+    assert visible == spoken
     assert len(_blocked()) == 1
 
 
@@ -229,6 +230,15 @@ async def test_desktop_text_and_audio_wait_for_guard(harness) -> None:
     ('早睡（x）早上睡（√）', '早睡（x）早上睡（√）'),
     ('带飞（×）被带飞（√）', '带飞（×）被带飞（√）'),
     ('她说“明天见”', '她说“明天见”'),
+    ('等等——我也去', '等等，我也去'),
+    ('还真是 — 被你猜到了', '还真是，被你猜到了'),
+    ('——我回来了——', '我回来了'),
+    ('啊——？真的假的！——我看看', '啊？真的假的！我看看'),
+    ('你看——「这张」——好可爱', '你看，这张，好可爱'),
+    ('她说“等我——马上到”', '她说“等我——马上到”'),
+    ('周末 14—16 点', '周末 14—16 点'),
+    ('用 `a——b` 和 --help', '用 `a——b` 和 --help'),
+    ('Wi-Fi 信号是 -60', 'Wi-Fi 信号是 -60'),
 ])
 async def test_chat_punctuation_matches_history_and_proactive_lines(harness, raw, expected) -> None:
     chat, context, broker, send, _ = harness
@@ -238,9 +248,22 @@ async def test_chat_punctuation_matches_history_and_proactive_lines(harness, raw
     assert _extract_lines(f'<say>{raw}</say>') == [{'text': expected}]
 
 
+def test_dash_cleanup_preserves_link_and_skips_empty_say() -> None:
+    raw = '<say>——</say><say>看这里——https://example.org/a—b</say>'
+    assert _extract_lines(raw) == [{'text': '看这里，https://example.org/a—b'}]
+
+
 async def test_corner_quotes_are_removed_before_repeat_check(harness) -> None:
     _, _, broker, send, _ = harness
     await send('那是约定')
     await send('那是「约定」')
+    assert len(broker.dispatched) == 1
+    assert _blocked()[0]['similarity'] == 1.0
+
+
+async def test_dash_cleanup_precedes_repeat_check(harness) -> None:
+    _, _, broker, send, _ = harness
+    await send('等等，我来')
+    await send('等等——我来')
     assert len(broker.dispatched) == 1
     assert _blocked()[0]['similarity'] == 1.0
