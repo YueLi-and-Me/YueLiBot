@@ -230,7 +230,7 @@ async def request_embeddings(candidate: ModelCandidate, items: List[EmbedInput])
                 raise LlmError('model', f'不支持的向量协议：{protocol}')
             return _normalized(vectors, len(items), candidate.embedding_dim)
         except httpx.TimeoutException as exc:
-            raise LlmError('network', f'请求超时（{candidate.timeout_ms / 1000}s）') from exc
+            raise LlmError('timeout', f'请求超时（{candidate.timeout_ms / 1000}s）') from exc
         except httpx.RequestError as exc:
             raise LlmError('network', f'连不上 {provider.base_url}', str(exc)) from exc
         except (KeyError, TypeError, ValueError, OverflowError) as exc:

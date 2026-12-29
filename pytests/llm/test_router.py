@@ -844,3 +844,46 @@ async def test_planner_deadline_closes_stalled_tool_stream_after_reasoning() -> 
         )]
     assert closed.is_set()
     assert chunks == [{'tool_calls': calls}]
+
+
+@pytest.mark.parametrize('stream', [False, True])
+@pytest.mark.parametrize(('kind', 'winner', 'shared_first'), [
+    ('timeout', 'gamma', 'alpha'), ('network', 'gamma', 'gamma'),
+    ('billing', 'beta', 'beta'), ('quota', 'beta', 'beta'),
+    ('format', 'beta', 'alpha'), ('blocked', 'beta', 'alpha'),
+])
+async def test_switch_scope_across_tasks(stream: bool, kind: str, winner: str, shared_first: str) -> None:
+    """本轮重排和跨任务冷却相互独立，不能因一个模型慢就冷却整个厂商。"""
+    health = ProviderHealth()
+    items = [_candidate('alpha', 'A'), _candidate('beta', 'A'), _candidate('gamma', 'B')]
+    router = ModelRouter('planner', items, health=health)
+    other = ModelRouter('replyer', items, health=health)
+    error = LlmError(kind, '测试故障')
+
+    async def call(candidate: ModelCandidate) -> str:
+        if candidate.name == 'alpha':
+            raise error
+        return candidate.name
+
+    if stream:
+        clients = {c.name: _FakeClient([c.name]) for c in items}
+        clients['alpha'] = _FakeClient(error=error)
+        with mock.patch.object(router, 'client', side_effect=lambda c: clients[c.name]):
+            assert [chunk async for chunk in router.stream([])] == [{'text': winner}]
+    else:
+        assert await router.run(call) == winner
+    assert other.order()[0].name == shared_first
+
+
+async def test_non_stream_abort_stops_without_cooldown() -> None:
+    calls: List[str] = []
+
+    async def call(candidate: ModelCandidate) -> str:
+        calls.append(candidate.name)
+        raise LlmError('aborted', '主动取消')
+
+    router = ModelRouter('embedding', [_candidate('alpha', 'A'), _candidate('beta', 'B')])
+    with pytest.raises(LlmError, match='主动取消'):
+        await router.run(call)
+    assert calls == ['alpha']
+    assert router.order()[0].name == 'alpha'

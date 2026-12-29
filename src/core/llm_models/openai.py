@@ -24,7 +24,7 @@ import httpx
 
 from .protocol import ResponseValidator, is_committing_chunk
 from .snapshot import current_candidate, record_provider_request
-from .timing import http_hooks
+from .timing import has_alternative, http_hooks
 from .usage import TokenUsage, normalize_usage
 
 from src.core.logging.logger import get_logger
@@ -126,7 +126,7 @@ LLM_ERROR_HINTS: dict[str, str] = {
     'quota': '额度或频率受限：余额不足、免费额度用尽，或撞上服务商限流',
     'model': '模型不可用：模型名在该服务商不存在，或渠道没开通',
     'network': '网络不通：连不上服务商，先看代理和 base_url',
-    'timeout': '等首字超时：服务商在窗口内一个字都没返回',
+    'timeout': '请求超时，请检查连接、模型响应时间和任务等待窗口',
     'blocked': '内容被拦截：服务商的安全策略拒了这次请求',
     'format': '输出不合格：返回内容不符合本任务要求的格式（结构化输出、向量维度或类型）',
     'toolcall': '工具调用交白卷：服务商只返回了函数名，参数整段丢失',
@@ -578,7 +578,7 @@ class OpenAiChatProvider:
                         yield buffered_chunk
                 return
             except LlmError as exc:
-                retryable = exc.kind in ('network', 'quota')
+                retryable = exc.kind in ('network', 'quota') and not has_alternative()
                 # 已产生正文或工具调用后禁止重放，否则上层会收到重复文本和重复副作用；
                 # 只产生过 reasoning 的失败没有对外副作用，重试预算照常可用。
                 if yielded_content or not retryable or attempt >= self._max_retries:
@@ -916,8 +916,8 @@ class OpenAiChatProvider:
                     )
                     if usage is not None:
                         yield {'usage': usage}
-            except httpx.TimeoutException:
-                raise LlmError('network', f'请求超时（{self._timeout}s）')
+            except httpx.TimeoutException as exc:
+                raise LlmError('timeout', f'请求超时（{self._timeout}s）') from exc
             except httpx.RequestError as exc:
                 raise LlmError('network', f'连不上 {self.base_url}', str(exc))
 

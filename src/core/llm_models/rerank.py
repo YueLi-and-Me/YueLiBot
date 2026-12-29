@@ -111,7 +111,7 @@ async def request_rerank(
             report_usage(data.get('usage') if isinstance(data, dict) else None, input_only=True)
             return _scores(data['results'], len(documents))
         except httpx.TimeoutException as exc:
-            raise LlmError('network', f'请求超时（{candidate.timeout_ms / 1000}s）') from exc
+            raise LlmError('timeout', f'请求超时（{candidate.timeout_ms / 1000}s）') from exc
         except httpx.RequestError as exc:
             raise LlmError('network', f'连不上 {provider.base_url}', str(exc)) from exc
         except (KeyError, TypeError, ValueError) as exc:

@@ -2,7 +2,7 @@
 
 配置将提供者连接、具体模型和任务候选列表分层关联；``ModelRouter`` 按选择策略
 执行候选调用，提供者连续失败时进入冷却并降低后续请求中的优先级。提供者内部
-重试仅处理同一候选的瞬时网络错误，候选路由负责在内部重试耗尽后切换到下一项。
+重试只在没有其他可尝试候选时启用，避免同一故障在两层反复等待。
 
 每个实际发出请求的候选尝试各记一笔用量（``usage.UsageAttempt``）：流式路径在
 ``client.stream(...)`` 返回后立刻剥离 provider 交来的用量增量，非流式路径为每个
@@ -19,6 +19,8 @@ import json
 import random
 import re
 import time
+
+import httpx
 
 from .openai import (
     LlmError,
@@ -269,7 +271,7 @@ class _ExchangeRecord:
 PROVIDER_COOLDOWN_MS = 60_000
 
 
-class ProviderHealth:
+class _Cooldown:
     """记录厂商最近一次失败时间，并在冷却期内降低其候选优先级。
 
     多个任务路由器共享同一实例，使一个厂商的失败状态在任务之间生效。
@@ -331,6 +333,44 @@ class ProviderHealth:
         }
 
 
+class ProviderHealth(_Cooldown):
+    """共享连接和账户健康状态。模型配额按厂商及实际模型标识跨任务独立冷却。"""
+
+    def __init__(self, cooldown_ms: int = PROVIDER_COOLDOWN_MS) -> None:
+        super().__init__(cooldown_ms)
+        self.models = _Cooldown(cooldown_ms)
+
+
+def _model_key(candidate: ModelCandidate) -> str:
+    """同一个模型在不同任务里可以使用不同别名。"""
+    return json.dumps([candidate.provider, candidate.identifier], ensure_ascii=False)
+
+
+def _failure_scope(exc: Exception, timing: AttemptTiming) -> str:
+    """区分连接、账户、单模型、任务超时与本次输入。只依据明确错误码跳过账户。"""
+    row = timing.requests[-1] if timing.requests else {}
+    kind = exc.kind if isinstance(exc, LlmError) else type(exc).__name__
+    cause = exc.__cause__ or exc
+    if kind == 'aborted':
+        return 'request'
+    if isinstance(exc, LlmError) and (exc.account_exhausted or exc.code.casefold() == 'invalid_api_key'):
+        return 'account'
+    if row.get('status') == 401:
+        return 'account'
+    if kind in ('blocked', 'toolcall'):
+        return 'family'
+    if kind in ('billing', 'quota', 'model', 'auth') or row.get('status') in (402, 403, 429):
+        return 'model'
+    stage = row.get('failedStage') or row.get('interruptedStage')
+    if stage in ('dns', 'tcp', 'connect', 'tls') or isinstance(cause, httpx.ConnectTimeout):
+        return 'provider'
+    if kind == 'timeout' or isinstance(cause, (TimeoutError, httpx.TimeoutException)):
+        return 'task'
+    if kind == 'network' or isinstance(cause, (ConnectionError, httpx.TransportError)) or row.get('status', 0) >= 500:
+        return 'provider'
+    return 'request'
+
+
 class ModelRouter:
     """管理一个任务的模型候选序列和流式/非流式切换。
 
@@ -359,7 +399,7 @@ class ModelRouter:
         self._strategy = strategy
         self._health = health or ProviderHealth()
         # 各任务等待首字和完整决策的期限不同。单个模型超时不代表整个厂商不可用。
-        self._timeouts = ProviderHealth()
+        self._timeouts = _Cooldown()
         self._first_token_timeout_ms = first_token_timeout_ms
         self._slow_threshold_ms = slow_threshold_ms
         # 每个任务独立计数；order() 在进入任何 await 前完成，当前事件循环中的
@@ -382,7 +422,7 @@ class ModelRouter:
         ):
             return
         self._candidates = list(routing.candidates)
-        self._timeouts = ProviderHealth()
+        self._timeouts = _Cooldown()
         self._strategy = routing.strategy
         self._first_token_timeout_ms = routing.first_token_timeout_ms
         self._slow_threshold_ms = routing.slow_threshold_ms
@@ -440,7 +480,7 @@ class ModelRouter:
         ready: List[ModelCandidate] = []
         cooling: List[ModelCandidate] = []
         for candidate in ordered:
-            if self._health.available(candidate.provider) and self._timeouts.available(candidate.name):
+            if self._available(candidate):
                 ready.append(candidate)
             else:
                 cooling.append(candidate)
@@ -454,15 +494,46 @@ class ModelRouter:
             return rotated + cooling if ready else rotated
         return ready + cooling
 
-    def _record_failure(self, candidate: ModelCandidate, kind: str) -> None:
-        """任务超时只降低本任务该模型的顺序，连接或账户故障仍由各任务共享。"""
-        if kind == 'timeout':
+    def _available(self, candidate: ModelCandidate) -> bool:
+        return (
+            self._health.available(candidate.provider)
+            and self._health.models.available(_model_key(candidate))
+            and self._timeouts.available(candidate.name)
+        )
+
+    def _record_failure(
+        self, exc: Exception, timing: AttemptTiming, order: List[ModelCandidate], index: int,
+        blocked_scopes: Set[tuple[str, str]], exhausted: Set[str],
+    ) -> None:
+        """两种调用路径共享故障分类，仅更新对应范围的冷却和本次剩余顺序。
+
+        已尝试的前缀始终不动。连接异常和慢响应先换健康线路，保留同线路其他模型
+        作为后续候选。结构化格式不合格不连累厂商，确定性拒绝仅跳过本次同族。
+        """
+        candidate = order[index]
+        scope = _failure_scope(exc, timing)
+        timing.data['failureScope'] = scope
+        if scope == 'family':
+            blocked_scopes.add(_policy_scope(candidate))
+        elif scope == 'model':
+            self._health.models.penalize(_model_key(candidate))
+        elif scope == 'task':
             self._timeouts.penalize(candidate.name)
-        elif kind not in ('format', 'toolcall'):
+        elif scope in ('provider', 'account'):
             self._health.penalize(candidate.provider)
+            if scope == 'account':
+                exhausted.add(candidate.provider)
+        if scope in ('provider', 'task', 'model'):
+            def priority(other: ModelCandidate) -> int:
+                if not self._available(other):
+                    return 2
+                return int(scope != 'model' and other.provider == candidate.provider)
+
+            order[index + 1:] = sorted(order[index + 1:], key=priority)
 
     def _record_success(self, candidate: ModelCandidate) -> None:
         self._timeouts.recover(candidate.name)
+        self._health.models.recover(_model_key(candidate))
         self._health.recover(candidate.provider)
 
     def client(self, candidate: ModelCandidate) -> OpenAiChatProvider:
@@ -674,6 +745,7 @@ class ModelRouter:
             # 的 except 分支，只有正常返回与错误分支会改写它。
             attempt: UsageAttempt | None = None
             timing = AttemptTiming(candidate.name, candidate.provider)
+            timing.has_alternative = _remaining(order, index, blocked_scopes, exhausted) > 0
             previous = begin_attempt(timing)
             exchange.route.append(timing.data)
             outcome: AttemptOutcome = 'interrupted'
@@ -872,19 +944,10 @@ class ModelRouter:
                 if yielded or exc.kind == 'aborted':
                     raise
                 last_error = exc
-                # 结构化格式不合格与工具调用交白卷都不是网络故障：前者是模型与本
-                # 任务协议不匹配，后者是模型与网关的组合故障，不应让同厂商其它
-                # 模型和任务一起进入冷却。
-                self._record_failure(candidate, exc.kind)
-                # 同一厂商配置共用账户。仅跳过本轮其余候选，下轮按健康状态重新排序。
-                if exc.account_exhausted:
-                    exhausted.add(candidate.provider)
-                # 交白卷与内容拒绝同属同族同厂商的确定性失败，后续同族候选本轮
-                # 不再尝试。
-                if exc.kind in ('blocked', 'toolcall'):
-                    blocked_scopes.add(scope)
+                self._record_failure(exc, timing, order, index, blocked_scopes, exhausted)
                 logger.warning(
                     'model_switch',
+                    failureScope=timing.data['failureScope'],
                     task=self.task,
                     failed_model=candidate.name,
                     failed_provider=candidate.provider,
@@ -976,6 +1039,7 @@ class ModelRouter:
             attempt = UsageAttempt(self.task, candidate, current_plugin_origin())
             # 结局默认记为被打断：任务取消不经过 except Exception 分支。
             timing = AttemptTiming(candidate.name, candidate.provider)
+            timing.has_alternative = _remaining(order, index, blocked_scopes, exhausted) > 0
             previous = begin_attempt(timing)
             exchange.route.append(timing.data)
             outcome: AttemptOutcome = 'interrupted'
@@ -1000,23 +1064,19 @@ class ModelRouter:
                 # 掩盖真正的失败原因。
                 error_kind = exc.kind if isinstance(exc, LlmError) else type(exc).__name__
                 timing.data['errorKind'] = error_kind
+                if error_kind == 'aborted':
+                    outcome = 'interrupted'
+                    raise
                 record_attempt(
                     model=candidate.name,
                     provider=candidate.provider,
                     error_kind=error_kind,
                     message=str(exc),
                 )
-                # 与流式路径一致，format 与 toolcall 不计入厂商故障：
-                # - format 表示模型或配置与任务协议不匹配（如向量维度不符、旧版模型不支持
-                #   融合输入），每次调用都会复现；
-                # - 计入故障会使同一厂商的全部候选进入冷却期，对话任务的候选顺序随之改变。
-                self._record_failure(candidate, error_kind)
-                if isinstance(exc, LlmError) and exc.account_exhausted:
-                    exhausted.add(candidate.provider)
-                if error_kind == 'blocked':
-                    blocked_scopes.add(scope)
+                self._record_failure(exc, timing, order, index, blocked_scopes, exhausted)
                 logger.warning(
                     'model_switch',
+                    failureScope=timing.data['failureScope'],
                     task=self.task,
                     failed_model=candidate.name,
                     failed_provider=candidate.provider,

@@ -79,9 +79,9 @@ async def test_temporary_rate_limit_still_retries(
     assert len(requests) == 3
 
 
-@pytest.mark.parametrize('has_backup', [False, True])
+@pytest.mark.parametrize(('has_backup', 'status'), [(False, 403), (True, 403), (True, 429), (True, 503)])
 async def test_router_preserves_free_quota_failure_before_deadline(
-    monkeypatch: pytest.MonkeyPatch, has_backup: bool,
+    monkeypatch: pytest.MonkeyPatch, has_backup: bool, status: int,
 ) -> None:
     """重试间隔长于首字窗口时，也必须保留账务错误并立即尝试备用。"""
     requests: List[str] = []
@@ -90,7 +90,7 @@ async def test_router_preserves_free_quota_failure_before_deadline(
     def respond(request: httpx.Request) -> httpx.Response:
         requests.append(request.url.host)
         if request.url.host == 'primary.example':
-            return httpx.Response(403, json={'error': _ERROR})
+            return httpx.Response(status, json={'error': _ERROR} if status == 403 else {})
         delta = {'choices': [{'delta': {'content': '{"ok":true}'}}]}
         return httpx.Response(200, text='data: ' + json.dumps(delta) + '\n\ndata: [DONE]\n\n')
 
@@ -113,8 +113,9 @@ async def test_router_preserves_free_quota_failure_before_deadline(
         assert 'AllocationQuota.FreeTierOnly' in str(caught.value)
     assert requests == [f'{name}.example' for name in names]
     assert len(attempts) == 1
-    assert attempts[0]['error_kind'] == 'billing'
-    assert 'AllocationQuota.FreeTierOnly' in attempts[0]['message']
+    assert attempts[0]['error_kind'] == {403: 'billing', 429: 'quota', 503: 'network'}[status]
+    if status == 403:
+        assert 'AllocationQuota.FreeTierOnly' in attempts[0]['message']
 
 
 @pytest.mark.parametrize('api_format', ['openai', 'responses'])

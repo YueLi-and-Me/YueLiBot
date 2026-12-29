@@ -20,6 +20,7 @@ class AttemptTiming:
 
     def __init__(self, model: str, provider: str) -> None:
         self.started = time.monotonic()
+        self.has_alternative = False
         self.requests: List[Dict[str, Any]] = []
         self.data: Dict[str, Any] = {'model': model, 'provider': provider, 'requests': self.requests}
 
@@ -49,6 +50,12 @@ def begin_attempt(attempt: AttemptTiming) -> Optional[AttemptTiming]:
 
 def end_attempt(previous: Optional[AttemptTiming]) -> None:
     _current.set(previous)
+
+
+def has_alternative() -> bool:
+    """还有可用候选时，瞬时故障交由外层切换，避免在单一连接上消耗全部时间。"""
+    attempt = _current.get()
+    return attempt is not None and 'outcome' not in attempt.data and attempt.has_alternative
 
 
 def http_hooks() -> Dict[str, Any]:
