@@ -1,10 +1,14 @@
 """同一回合的检索去重。只复用成功的观察，不跨会话、回合或工具共享。"""
 
-from typing import Dict, Set, Tuple
+from typing import Dict, List, Set, Tuple
+
+import json
 import re
 import unicodedata
 
 from .action_protocol import ConversationAction
+
+from src.core.tooling.spec import ToolInvocation
 
 # 只忽略询问记录的套话，保留人名、日期、否定词及查询对象。
 _CONTEXT = re.compile(
@@ -47,3 +51,31 @@ class SearchHistory:
     def remember(self, action: ConversationAction, query: str, index: int, observation: str) -> None:
         """空结果也是本回合固定水位下的有效观察。执行失败不写入。"""
         self._observations[action, query_key(query)] = (index, observation)
+
+
+ReadonlyKey = Tuple[str, str]
+
+
+def readonly_key(invocation: ToolInvocation) -> ReadonlyKey:
+    """按校验后的工具名和 JSON 参数去重。忽略调用编号与对象键序，保留数组顺序和字符串原值。"""
+    return invocation.tool_name, json.dumps(invocation.arguments, ensure_ascii=False, sort_keys=True)
+
+
+class ReadonlyHistory:
+    """一次决策运行独占的外部只读记录，绝不复用其他回合、会话或复核阶段的数据。
+
+    成功执行与结果进入下一轮上下文分开记录。协议纠错可能丢弃整批响应，
+    此时重发同一调用必须补回观察原文，不能让模型参考一段它从未见过的材料。
+    """
+
+    def __init__(self) -> None:
+        self.results: Dict[ReadonlyKey, str] = {}
+        self.delivered: Set[ReadonlyKey] = set()
+        self.materials: List[Tuple[str, str, str]] = []
+
+    def deliver(self, step: Tuple[str, str, str]) -> None:
+        """保留外部观察的实际顺序。失败说明也交给回复层，但不阻止下一轮重试。"""
+        self.materials.append(step)
+        key = step[0], step[1]
+        if key in self.results:
+            self.delivered.add(key)

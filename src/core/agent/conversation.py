@@ -61,7 +61,7 @@ from .action_protocol import (
     IllegalActionError,
     ReplyLength,
 )
-from .search_history import SearchHistory, query_key
+from .search_history import ReadonlyHistory, ReadonlyKey, SearchHistory, query_key, readonly_key
 from .tool_schema import build_tool_definitions, decision_head_from_tool_call
 from .cognition import (
     OBSERVATION_EVENT_MAX_CHARS,
@@ -347,7 +347,8 @@ class AgentOutcome:
     :ivar cognitive_rounds_used: 本回合实际用掉的认知轮次数，供调用方记账与观察。
     :ivar cognitive_steps: 本轮实际执行的工具明细（工具名、入参文本、观察正文），
         按执行顺序排列；一轮响应允许执行多个工具，调用方按条数扣减预算。认知
-        动作与外部只读工具同列其中，共用一份预算。
+        动作与外部只读工具同列其中，共用一份预算。全部为已回灌的只读查询时，
+        此处为空，仅通过 observation 提醒模型，不扣减查询预算。
     :ivar tool_invocation: 本轮最后一次外部只读工具调用；没有外部工具时为 None，
         供调用方在缺少 decision 时仍能渲染该轮做了什么。
     :ivar decided_at: 终局动作头通过校验的 Unix 毫秒时刻；这一轮没有终局动作头时
@@ -582,7 +583,8 @@ class ConversationAgent:
             # 恢复同一水位查到的事实，不重放指令或调用。回执仍紧邻本次决策。
             prior = _observation_messages(exchange.observations, final_round=False, flattened=True)
             working_messages[-1:-1] = prior
-        external_materials: List[Tuple[str, str, str]] = []
+        readonly = ReadonlyHistory()
+        repeated_only = False
         round_index = len(exchange.observations)
         while True:
             # 调用方给的动作集是权威的：它已经按 stream、门控态、平台能力与初始
@@ -610,20 +612,28 @@ class ConversationAgent:
                 on_events=on_events,
                 on_chunk=on_chunk,
                 replyer_messages=replyer_messages,
-                external_materials=external_materials,
+                readonly=readonly,
                 signal=signal,
             )
             exchange.observations.extend(outcome.cognitive_steps)
             if outcome.event_status != 'cognitive_step':
                 return outcome
-            # 只执行了外部只读工具的轮没有 ConversationDecision，明细在
-            # cognitive_steps 里；这里只断言该轮确实做了事。
-            assert outcome.cognitive_steps
-            external_materials.extend(
-                step for step in outcome.cognitive_steps if step[0] not in COGNITIVE_ACTIONS
-            )
             if on_round is not None:
                 on_round(outcome)
+            if not outcome.cognitive_steps:
+                # 全是已回灌过的查询。给一次更换参数的机会，不挤占其他查询的预算。
+                # 连续两轮都没有新信息时只开放终局动作，防止无限循环。
+                if repeated_only:
+                    rounds_left = 0
+                notice = _FINAL_ROUND_NOTICE if repeated_only else outcome.observation
+                working_messages.append({'role': 'user', 'content': notice})
+                repeated_only = True
+                round_index += 1
+                continue
+            repeated_only = False
+            for step in outcome.cognitive_steps:
+                if step[0] not in COGNITIVE_ACTIONS:
+                    readonly.deliver(step)
             # 一轮响应可以执行多个认知工具：预算按工具条数扣减，不允许先超支
             # 再补终局；扣减后为负的情况已在 _run_round 内按「预算耗尽未给出
             # 终局动作」记 illegal_action，不会走到这里。
@@ -658,7 +668,7 @@ class ConversationAgent:
         on_events: Callable[[list[ParseEvent]], Awaitable[None]] | None,
         on_chunk: Callable[[dict[str, Any]], None] | None,
         replyer_messages: Callable[[DecisionHead, Sequence[Tuple[str, str, str]]], Awaitable[List[Dict]]] | None,
-        external_materials: Sequence[Tuple[str, str, str]],
+        readonly: ReadonlyHistory,
         signal: asyncio.Event | None,
     ) -> AgentOutcome:
         """执行一轮模型调用，并在选到工具时就地完成执行。
@@ -677,7 +687,7 @@ class ConversationAgent:
         :param searches: 本回合各轮与纠错尝试共享的记忆检索记录。
         :param round_index: 轮次序号，从 0 开始。
         :param cognitive_rounds_used: 进入本轮之前已用掉的认知轮次数。
-        :param external_materials: 此前各轮的外部工具明细，供本轮回复生成原样使用。
+        :param readonly: 当前回合的只读执行结果与已回灌资料，协议纠错时共享。
         :param rounds_left: 进入本轮时的剩余认知预算；一轮响应执行多个认知工具
             后若预算为负且未给出终局动作，按协议错误记账。
         :return: 本轮结果；工具轮返回 ``cognitive_step`` 并带上观察正文。
@@ -706,7 +716,7 @@ class ConversationAgent:
                     on_events=on_events,
                     on_chunk=on_chunk,
                     replyer_messages=replyer_messages,
-                    external_materials=external_materials,
+                    readonly=readonly,
                     signal=signal,
                     started=started,
                     repairs_used=repairs_used,
@@ -736,7 +746,7 @@ class ConversationAgent:
         on_events: Callable[[list[ParseEvent]], Awaitable[None]] | None,
         on_chunk: Callable[[dict[str, Any]], None] | None,
         replyer_messages: Callable[[DecisionHead, Sequence[Tuple[str, str, str]]], Awaitable[List[Dict]]] | None,
-        external_materials: Sequence[Tuple[str, str, str]],
+        readonly: ReadonlyHistory,
         signal: asyncio.Event | None,
         started: float,
         repairs_used: int,
@@ -749,7 +759,7 @@ class ConversationAgent:
         :param round_index: 轮次序号，从 0 开始。
         :param cognitive_rounds_used: 进入本轮之前已用掉的认知轮次数。
         :param started: 本轮计时起点，跨纠错尝试不变，事件耗时因此覆盖重试。
-        :param external_materials: 此前各轮的外部工具明细，不含认知观察。
+        :param readonly: 已通过校验的只读查询记录及外部资料，不含认知观察。
         :param repairs_used: 进入本次尝试前已用掉的纠错次数，用于预算判断与
             审计事件中的纠错记数。
         :return: 本次尝试的结果。
@@ -775,6 +785,7 @@ class ConversationAgent:
         steps: list[tuple[str, str, str]] = []
         # 一个工具响应可能重复列出相同调用，重复项不占用工具预算。
         seen_searches: Set[Tuple[ConversationAction, str]] = set()
+        seen_readonly: Set[ReadonlyKey] = set()
         # 认知工具的本机故障标记：只用于让异常原样穿过外层分类器，不参与账本。
         tool_crash: BaseException | None = None
         # 本轮工具调用解析是否发生模型侧协议错误。只有这类错误允许纠错重试，
@@ -960,29 +971,40 @@ class ConversationAgent:
                                         f'工具 {call_name} 缺少执行上下文'
                                     )
                                 try:
-                                    invocation, tool_observation = (
-                                        await self._run_readonly_tool(
-                                            call,
-                                            call_name,
-                                            raw_arguments,
-                                            frame,
-                                            tool_context,
-                                            round_index,
-                                        )
+                                    # 每次先校验能力、读写等级和参数，再检查历史。调用编号只用于审计。
+                                    invocation = self._tool_registry.parse_invocation(
+                                        call_name, raw_arguments, frame, call_id=str(call.get('id') or ''),
                                     )
                                 except IllegalActionError:
                                     call_fault = True
                                     raise
                                 tool_invocation = invocation
-                                steps.append((
-                                    invocation.tool_name,
-                                    json.dumps(
-                                        invocation.arguments,
-                                        ensure_ascii=False,
-                                        sort_keys=True,
-                                    ),
-                                    tool_observation,
-                                ))
+                                key_readonly = readonly_key(invocation)
+                                if key_readonly in seen_readonly or key_readonly in readonly.delivered:
+                                    _emit_tool_execution(
+                                        dict(call), frame, round_index, event_status='discarded',
+                                        duration_ms=0, tool_kind='readonly',
+                                        observation='同批重复调用，已跳过' if key_readonly in seen_readonly
+                                        else '本回合已提供相同工具的查询结果，已跳过',
+                                        cross_person=tool_context.cross_person,
+                                    )
+                                    continue
+                                seen_readonly.add(key_readonly)
+                                if key_readonly in readonly.results:
+                                    tool_observation = readonly.results[key_readonly]
+                                    _emit_tool_execution(
+                                        dict(call), frame, round_index, event_status='discarded',
+                                        duration_ms=0, tool_kind='readonly',
+                                        observation='纠错时复用之前成功的查询结果',
+                                        cross_person=tool_context.cross_person,
+                                    )
+                                else:
+                                    tool_observation, success = await self._run_readonly_tool(
+                                        call, invocation, frame, tool_context, round_index,
+                                    )
+                                    if success:
+                                        readonly.results[key_readonly] = tool_observation
+                                steps.append((*key_readonly, tool_observation))
                                 continue
                             if not isinstance(raw_arguments, str):
                                 call_fault = True
@@ -1071,7 +1093,14 @@ class ConversationAgent:
                             # 协议错误，不存在「预算耗尽就降级成别的动作」的路径。
                             # 只调外部只读工具的轮没有认知决策，decision 保持
                             # None，明细由 steps 承载。
-                            assert steps
+                            if not steps:
+                                assert tool_invocation is not None
+                                status = 'cognitive_step'
+                                observation = (
+                                    '本回合已查询过相同工具和参数，没有再次执行。请用前面的结果作答，'
+                                    '证据不足时说明不确定，确需补查时请选择不同参数或其他工具。'
+                                )
+                                return finish()
                             if rounds_left - len(steps) < 0:
                                 status = 'illegal_action'
                                 detail = (
@@ -1147,7 +1176,7 @@ class ConversationAgent:
                 # 同一响应中的终局动作尚未看过前序工具结果；回复生成必须同时
                 # 取得此前各轮与当前响应的外部观察，不能依赖动作头转述。
                 materials = (
-                    *external_materials,
+                    *readonly.materials,
                     *(step for step in steps if step[0] not in COGNITIVE_ACTIONS),
                 )
                 await self._stream_body(
@@ -1228,40 +1257,30 @@ class ConversationAgent:
     async def _run_readonly_tool(
         self,
         call: Mapping[str, Any],
-        call_name: str,
-        raw_arguments: Any,
+        invocation: ToolInvocation,
         frame: DecisionFrame,
         tool_context: ToolContext,
         round_index: int,
-    ) -> tuple[ToolInvocation, str]:
-        """解析并执行一次外部只读工具，返回调用记录与回灌用的观察正文。
+    ) -> Tuple[str, bool]:
+        """执行一次已通过校验的外部只读工具，返回观察正文与执行状态。
 
         与认知动作的差别只在执行协议：外部工具的参数按 ToolSpec 的 Schema 校验，
         执行有独立超时，失败不上抛而是把失败原因作为观察回灌——只读工具查不到
         内容是正常结果，不应使整轮按失败处理。
 
         :param call: 模型侧的工具调用原文，用于落账。
-        :param call_name: 已校验非空的工具名。
-        :param raw_arguments: 模型给出的参数原文，JSON 文本或对象。
+        :param invocation: 当前帧下通过注册表校验的工具调用。
         :param frame: 本回合固定快照，同时用于可用性过滤。
         :param tool_context: 执行上下文；调用方保证非空。
         :param round_index: 轮次序号，用于工具执行事件挂链路。
-        :return: ``(调用记录, 观察正文)``。
-        :raises IllegalActionError: 参数不合法或工具在本回合不可用；属于模型侧
-            协议错误，调用方据此启动纠错重试。
+        :return: ``(观察正文, 是否成功)``，失败或超时的结果不得缓存。
         :raises _LocalToolExecutionError: 执行器本机故障，或返回结果的工具名与
             调用不一致——后者说明注册表接线错乱，必须暴露而不是当作模型问题。
         """
         assert self._tool_registry is not None
-        resolved = self._tool_registry.resolve(call_name)
+        resolved = self._tool_registry.resolve(invocation.tool_name)
         assert resolved is not None and resolved.spec is not None
         assert resolved.executor is not None
-        invocation = self._tool_registry.parse_invocation(
-            call_name,
-            raw_arguments,
-            frame,
-            call_id=str(call.get('id') or ''),
-        )
         execution_context = replace(
             tool_context,
             stream_kind=frame.stream_kind,
@@ -1308,7 +1327,7 @@ class ConversationAgent:
             tool_kind='readonly',
             cross_person=tool_context.cross_person,
         )
-        return invocation, observation
+        return observation, result.success
 
     async def _settle_head(
         self,
@@ -1540,6 +1559,11 @@ def _observation_messages(
             [_clip_total('\n\n'.join(cognitive_blocks), OBSERVATION_MAX_CHARS)]
             if cognitive_blocks else []
         )
+        if external_blocks and not final_round:
+            notice = (
+                '\n\n成功返回的查询在本回合内只执行一次，空结果也有效。请直接使用已有资料，'
+                '需要其他信息时再换参数或工具查询。'
+            )
         content = '\n\n'.join([*blocks, *external_blocks]) + notice
         return [{'role': 'user', 'content': content}]
     action, query, observation = steps[0]

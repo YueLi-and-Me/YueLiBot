@@ -145,7 +145,7 @@ async def test_materials_preserve_order_across_rounds_and_terminal_response() ->
         [_calls('read_material'), _calls('recall', 'read_material', 'reply', 'read_material')], text='顺序原文',
     )
     assert outcome.event_status == 'committed'
-    assert received == [('read_material', '{}', '顺序原文')] * 2
+    assert received == [('read_material', '{}', '顺序原文')]
 
 
 def test_mixed_observations_keep_cognitive_budget_and_complete_external_blocks() -> None:

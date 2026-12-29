@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, AsyncIterator, Dict, List, Tuple
+from dataclasses import replace
+from typing import Any, AsyncIterator, Dict, List, Sequence, Tuple
 
+import asyncio
 import pytest
 
 from src.core.agent.action_protocol import (
@@ -12,7 +14,8 @@ from src.core.agent.action_protocol import (
     PlatformCapabilities,
     available_actions,
 )
-from src.core.agent.conversation import ConversationAgent
+from src.core.agent.conversation import AgentOutcome, ConversationAgent
+from src.core.observe.store import event_store
 from src.core.tooling.registry import build_builtin_action_registry
 from src.core.tooling.spec import (
     ToolContext,
@@ -373,3 +376,123 @@ async def test_unknown_or_malformed_tool_call_is_illegal_action() -> None:
     assert planner.calls == 2
     assert '[被拒绝的工具调用]' in planner.seen_messages[1][-1]['content']
     assert executor.calls == []
+
+
+def _read(arguments: Any, call_id: str = 'read', name: str = 'read_forward_message') -> Dict[str, Any]:
+    return {'name': name, 'arguments': arguments, 'id': call_id}
+
+
+_READ = _read('{"message_id":101,"path":[0,1]}')
+_SAME = _read(' { "path": [0, 1], "message_id": 101 }', 'another')
+_OTHER = _read('{"message_id":101,"path":[1,0]}')
+_REPLY = _read(
+    '{"mind":"已查证","target":101,"reasons":["directly_addressed"],"length":"brief","reference":"回答"}',
+    'final', 'reply',
+)
+
+
+async def _exercise(
+    batches: List[List[Dict[str, Any]]], executor: _RecordingExecutor, *, rounds: int = 3,
+    timeout_ms: int = 10000, turns: int = 1,
+) -> Tuple[_ScriptedProvider, AgentOutcome, List[Tuple[str, str, str]]]:
+    """复用同一代理和执行器，逐回合检查实际执行次数和发言模型收到的资料。"""
+    planner = _ScriptedProvider([[{'tool_calls': batch}] for batch in batches] * turns)
+    registry = build_builtin_action_registry()
+    registry.register_tool(replace(_tool_spec(), timeout_ms=timeout_ms), executor)
+    registry.register_tool(replace(_tool_spec(), name='read_other'), executor)
+    agent = ConversationAgent(
+        planner, temperature=0.2, tool_calling=True, tool_registry=registry,
+        replyer=_ScriptedProvider([[{'text': '<say>读完了</say>'}]] * turns),
+    )
+    received: List[Tuple[str, str, str]] = []
+
+    async def messages(_head: Any, materials: Sequence[Tuple[str, str, str]]) -> List[Dict[str, Any]]:
+        received.extend(materials)
+        return await _replyer_messages()
+
+    for index in range(turns):
+        frame = replace(_frame(forward_message=True, rounds=rounds), turn_id=index + 1)
+        outcome = await agent.run(
+            frame, [{'role': 'user', 'content': '查一下'}], _gate_inputs(), ('name_mentioned',),
+            cognitive_rounds=rounds, tool_context=_tool_context(frame), replyer_messages=messages,
+        )
+        assert outcome.event_status == 'committed', outcome.action_event.detail
+    return planner, outcome, received
+
+
+async def test_same_batch_reuses_json_across_call_ids_and_counts_one_step() -> None:
+    executor = _RecordingExecutor()
+    planner, _, materials = await _exercise([[_READ, _SAME], [_REPLY]], executor, rounds=1)
+    assert len(executor.calls) == len(materials) == 1
+    assert planner.seen_messages[1][-1]['content'].count('顶层有一条') == 1
+    events = event_store.search(kinds=['tool_execution']).events
+    assert [e['eventStatus'] for e in reversed(events) if e['toolKind'] == 'readonly'] == [
+        'committed', 'discarded',
+    ]
+
+
+async def test_duplicate_only_round_allows_changed_arguments_without_repeating_materials() -> None:
+    executor = _RecordingExecutor()
+    planner, _, materials = await _exercise([[_READ], [_SAME], [_OTHER], [_REPLY]], executor, rounds=2)
+    assert [i.arguments['path'] for i, _ in executor.calls] == [[0, 1], [1, 0]]
+    assert len(materials) == 2
+    assert '空结果也有效' in planner.seen_messages[1][-1]['content']
+    assert '没有再次执行' in planner.seen_messages[2][-1]['content']
+    assert sum(m['content'].count('顶层有一条') for m in planner.seen_messages[2]) == 1
+
+
+async def test_repeat_loop_is_bounded_and_keeps_final_action() -> None:
+    executor = _RecordingExecutor()
+    planner, _, materials = await _exercise([[_READ], [_SAME], [_READ], [_REPLY]], executor)
+    assert len(executor.calls) == len(materials) == 1
+    assert 'read_forward_message' not in {t['function']['name'] for t in planner.seen_tools[-1]}
+    assert '不能再检索' in planner.seen_messages[-1][-1]['content']
+
+
+async def test_tool_identity_turn_isolation_and_terminal_order() -> None:
+    executor = _RecordingExecutor()
+    other = _read({'message_id': 101, 'path': [0, 1]}, name='read_other')
+    _, _, materials = await _exercise([[_READ], [_SAME, other, _REPLY, _OTHER]], executor, turns=2)
+    assert [i.tool_name for i, _ in executor.calls] == ['read_forward_message', 'read_other'] * 2
+    assert [m[0] for m in materials] == ['read_forward_message', 'read_other'] * 2
+
+
+async def test_repair_redelivers_unseen_success_without_reexecuting() -> None:
+    executor = _RecordingExecutor()
+    bad = _read('{"message_id":101,"unknown":true}')
+    planner, _, materials = await _exercise([[_READ, bad], [_SAME], [_REPLY]], executor)
+    assert len(executor.calls) == len(materials) == 1
+    assert '顶层有一条' in planner.seen_messages[-1][-1]['content']
+
+
+@pytest.mark.parametrize('timeout', [False, True])
+async def test_failed_readonly_can_retry_next_round(timeout: bool) -> None:
+    class _RetryExecutor(_RecordingExecutor):
+        async def execute(self, invocation: ToolInvocation, context: ToolContext) -> ToolExecutionResult:
+            if self.calls:
+                return await super().execute(invocation, context)
+            self.calls.append((invocation, context))
+            if timeout:
+                await asyncio.sleep(1)
+            return ToolExecutionResult(tool_name=invocation.tool_name, success=False, error_message='暂不可用')
+
+    executor = _RetryExecutor()
+    _, _, materials = await _exercise([[_READ, _SAME], [_SAME], [_REPLY]], executor, timeout_ms=40)
+    assert len(executor.calls) == len(materials) == 2
+    assert '工具执行失败' in materials[0][2]
+    assert '顶层有一条' in materials[1][2]
+
+
+async def test_empty_success_is_reused_and_failed_schema_is_still_rejected() -> None:
+    """空观察也是成功。与旧参数相似的非法输入仍须经过校验和纠错。"""
+    class _EmptyExecutor(_RecordingExecutor):
+        async def execute(self, invocation: ToolInvocation, context: ToolContext) -> ToolExecutionResult:
+            self.calls.append((invocation, context))
+            return ToolExecutionResult(tool_name=invocation.tool_name, success=True, observation='')
+
+    executor = _EmptyExecutor()
+    malformed = _read('{"message_id":101,"path":[0,1],"extra":0}')
+    planner, _, materials = await _exercise([[_READ], [malformed], [_SAME, _REPLY]], executor)
+    assert '未知字段' in planner.seen_messages[2][-1]['content']
+    assert len(executor.calls) == len(materials) == 1
+    assert materials[0][2] == ''
