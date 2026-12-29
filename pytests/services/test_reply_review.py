@@ -321,3 +321,28 @@ async def test_review_waits_for_evidence_before_committing_correction(db, monkey
     assert search.execute.await_count == 1
     assert len(planner.messages) == 3 and '没有改期' in str(planner.messages[-1])
     assert len(broker.dispatched) == 1 and event_actions() == ['silent']
+
+
+@pytest.mark.parametrize('review', [False, True])
+async def test_turn_budget_expiry_never_replays_confirmed_message(db, monkeypatch, review):
+    """慢决策应停止本轮，慢复核应保留已确认的首轮结果且只结算一次。"""
+    class SlowPlanner(_Planner):
+        async def stream(self, messages=None, **kwargs: Any) -> AsyncIterator[Dict[str, Any]]:
+            if not review or self.messages:
+                await asyncio.Event().wait()
+            async for item in super().stream(messages, **kwargs):
+                yield item
+
+    planner = SlowPlanner([_reply_call('先说时间')])
+    chat, context, broker = _setup(db, monkeypatch, planner, _Replyer('<say>三点</say>'))
+    chat._cfg.conversation_agent.turn_timeout_ms = 1500
+    finish = Mock(wraps=chat._finish_acted_turn)
+    monkeypatch.setattr(chat, '_finish_acted_turn', finish)
+    await _ask(chat, context)
+    errors = event_store.search(kinds=['llm_error']).events
+    if review:
+        assert broker.results == [(1, '')] and finish.call_count == 1
+        assert event_actions() == ['timeout'] and not errors
+    else:
+        assert not broker.dispatched and not finish.called
+        assert [event['errorKind'] for event in errors] == ['budget']

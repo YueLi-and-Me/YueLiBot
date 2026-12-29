@@ -22,6 +22,7 @@ import time
 
 import httpx
 
+from .budget import TurnBudgetExpired, current_budget
 from .openai import (
     LlmError,
     MissingToolCallError,
@@ -662,7 +663,14 @@ class ModelRouter:
                     exchange.observe(chunk)
                     yield chunk
         except asyncio.CancelledError:
-            exchange.fail('aborted', '任务已取消')
+            budget = current_budget()
+            if budget is not None and budget.timer.expired():
+                exchange.fail('budget', '实时对话回合超时')
+            else:
+                exchange.fail('aborted', '任务已取消')
+            raise
+        except TurnBudgetExpired:
+            exchange.fail('budget', '实时对话回合超时')
             raise
         except LlmError as exc:
             exchange.fail(exc.kind, str(exc))
@@ -744,7 +752,12 @@ class ModelRouter:
             # 默认记为被打断：调用方提前关流（GeneratorExit）与任务取消都不经过下面
             # 的 except 分支，只有正常返回与错误分支会改写它。
             attempt: UsageAttempt | None = None
+            budget = current_budget()
+            if budget is not None:
+                budget.check()
             timing = AttemptTiming(candidate.name, candidate.provider)
+            if budget is not None:
+                timing.data.update(budgetMs=budget.limit_ms, remainingMs=budget.remaining_ms())
             timing.has_alternative = _remaining(order, index, blocked_scopes, exhausted) > 0
             previous = begin_attempt(timing)
             exchange.route.append(timing.data)
@@ -960,6 +973,8 @@ class ModelRouter:
                 outcome = 'failed'
                 raise
             finally:
+                if budget is not None and budget.timer.expired():
+                    timing.data.update(errorKind='budget', failureScope='turn')
                 timing.finish(outcome)
                 end_attempt(previous)
                 if attempt is not None:
@@ -999,7 +1014,14 @@ class ModelRouter:
         try:
             return await self._run_candidates(call, exchange)
         except asyncio.CancelledError:
-            exchange.fail('aborted', '任务已取消')
+            budget = current_budget()
+            if budget is not None and budget.timer.expired():
+                exchange.fail('budget', '实时对话回合超时')
+            else:
+                exchange.fail('aborted', '任务已取消')
+            raise
+        except TurnBudgetExpired:
+            exchange.fail('budget', '实时对话回合超时')
             raise
         except Exception as exc:
             exchange.fail(exc.kind if isinstance(exc, LlmError) else type(exc).__name__, '')
@@ -1038,7 +1060,12 @@ class ModelRouter:
             tried += 1
             attempt = UsageAttempt(self.task, candidate, current_plugin_origin())
             # 结局默认记为被打断：任务取消不经过 except Exception 分支。
+            budget = current_budget()
+            if budget is not None:
+                budget.check()
             timing = AttemptTiming(candidate.name, candidate.provider)
+            if budget is not None:
+                timing.data.update(budgetMs=budget.limit_ms, remainingMs=budget.remaining_ms())
             timing.has_alternative = _remaining(order, index, blocked_scopes, exhausted) > 0
             previous = begin_attempt(timing)
             exchange.route.append(timing.data)
@@ -1056,6 +1083,8 @@ class ModelRouter:
                 self._record_success(candidate)
                 outcome = 'ok'
                 return result
+            except TurnBudgetExpired:
+                raise
             except Exception as exc:
                 outcome = 'failed'
                 last_error = exc
@@ -1086,6 +1115,8 @@ class ModelRouter:
                     remaining=_remaining(order, index, blocked_scopes, exhausted),
                 )
             finally:
+                if budget is not None and budget.timer.expired():
+                    timing.data.update(errorKind='budget', failureScope='turn')
                 timing.finish(outcome)
                 end_attempt(previous)
                 if collector is not None and collector.usage is not None:

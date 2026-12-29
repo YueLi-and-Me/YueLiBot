@@ -183,6 +183,8 @@ class ConversationAgentConfig(BaseModel):
     tool_calling: bool = True
     # 需要开启决策与表达分开调用。QQ 确认发送后，决策模型再读一次实际发言，确有遗漏或错误时最多补充一次。新消息优先。
     review_after_reply: bool = False
+    # 检索、决策、工具、回复和可选复核共用，已经开始的投递不能被超时截断。
+    turn_timeout_ms: int = Field(default=45_000, ge=1_000, le=300_000)
     # 对方发完最后一条消息后安静多久才开始回复，单位为秒，取值 0～10。
     #
     # QQ 里图片、视频常与「@她 看这个」分两条发，间隔一秒左右；等发送者停一下再开始，

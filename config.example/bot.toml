@@ -66,6 +66,7 @@ mode = "enabled" # off 沿用原有回复流程，shadow 只记录新决策，se
 selected_streams = [] # mode=selected_streams 时生效的 stream ID 清单，每行一个。
 split_replyer = true # 开启后先决定动作，发言时再调用模型写正文。若首字等待过长，可为行动决策单独配置更快的模型。沉默、等待、贴表情和戳一戳无需生成正文。
 tool_calling = true # 需要开启 split_replyer，且决策模型支持工具调用。开启后按条目传入上下文，关闭后使用 XML 动作协议。
+turn_timeout_ms = 45000 # 从开始处理本轮消息起，检索、决策、工具、切换模型和回复生成共用此时限，默认 45000 毫秒。已开始的投递与回执不中断，发言后复核仅使用剩余时间。后台任务独立计时。
 review_after_reply = false # 需要开启决策与表达分开调用。QQ 确认发送后，决策模型再读一次实际发言，确有遗漏或错误时最多补充一次。新消息优先。
 trigger_mode = "reply_necessity" # signal 沿用原口径；frequency 按发言频率给候选；reply_necessity 按回复必要性评分。
 frequency_talk_value = 0.6 # frequency 模式的消息条数尺度，必须大于 0 且不超过 1。

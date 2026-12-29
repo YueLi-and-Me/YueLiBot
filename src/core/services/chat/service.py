@@ -129,6 +129,7 @@ from src.core.logging.logger import get_logger
 from src.core.config.schema import Config
 from src.core.mcp.config import McpConfig
 from src.core.mcp.manager import McpManager
+from src.core.llm_models.budget import TurnBudgetExpired, current_budget, turn_budget
 from src.core.llm_models.openai import LlmError
 from src.core.llm_models.protocol import LlmProvider
 from src.core.llm_models.snapshot import bind_render_params, dump as dump_llm_request
@@ -1805,10 +1806,14 @@ class ChatService(
                 else:
                     # 非拆分路径保持原有时序，与取消信号竞速。
                     impression_task = asyncio.create_task(self._conversation_impression(context, now))
-                    if not await self._await_unless_cancelled([impression_task], cancel_event):
-                        impression_task.cancel()
-                        return
-                    impression = impression_task.result()
+                    try:
+                        if not await self._await_unless_cancelled([impression_task], cancel_event):
+                            return
+                        impression = impression_task.result()
+                    finally:
+                        if not impression_task.done():
+                            impression_task.cancel()
+                            await asyncio.gather(impression_task, return_exceptions=True)
                 prepared_context = self._prepare_turn_context(
                     context,
                     trimmed,
@@ -1958,6 +1963,9 @@ class ChatService(
                     if sink.interrupted:
                         break
 
+                deadline = current_budget()
+                if deadline is not None:
+                    deadline.before_delivery()
                 # 正常结束时冲刷未闭合标签；中断时避免把取消后的残余缓冲当作完整事件。
                 if not sink.interrupted:
                     await self._consume_events(parser.flush(), sink)
@@ -2031,6 +2039,8 @@ class ChatService(
                 )
                 asyncio.create_task(self._maybe_learn_expressions(context.stream.id))
                 asyncio.create_task(self._maybe_refresh_profiles())
+            except TurnBudgetExpired:
+                raise
             except LlmError as exc:
                 if exc.kind == 'aborted' and control.interrupted:
                     # 被新消息打断：半截回复作废、不进历史，批次在 finally 里退回。
@@ -2115,7 +2125,32 @@ class ChatService(
                     interrupted=control.interrupted,
                 )
 
-        task = asyncio.create_task(_run())
+        async def _bounded_run() -> None:
+            """每批只启动一次计时。回复已送达时，复核超时不能改变主回复的结局。"""
+            limit = self._cfg.conversation_agent.turn_timeout_ms
+            try:
+                async with turn_budget(limit) as deadline:
+                    await _run()
+            except TurnBudgetExpired:
+                if control.interrupted or cancel_event.is_set():
+                    return
+                if deadline.review:
+                    trace.emit('reply_review', turnId=turn, streamId=stream_id, action='timeout')
+                    self._mark_stage(context, REPLIED, '已回复，补充复核超时', turn_id=turn)
+                    return
+                message = f'实时对话超过本轮时限（{limit} 毫秒）'
+                trace.emit('llm_error', turnId=turn, streamId=stream_id, errorKind='budget', message=message)
+                logger.warning(message, streamId=stream_id, turnId=turn)
+                self._mark_stage(context, FAILED, message, turn_id=turn)
+                if context.stream.platform == 'desktop':
+                    sink = control.sink
+                    if sink is not None and not sink.reply_persisted:
+                        self._persist_reply(context, ''.join(sink.say_markup), sink.emoji_items, turn=turn)
+                    await self._emit(stream_id, 'chat.error', {
+                        'turnId': turn, 'kind': 'error', 'message': message,
+                    })
+
+        task = asyncio.create_task(_bounded_run())
         inflight = _InflightTurn(task=task, cancel_event=cancel_event, control=control)
         self._inflight[stream_id] = inflight
 
@@ -3505,11 +3540,14 @@ class ChatService(
         feedback = None
         exchange = TurnExchange()
         first_sink = sink
+        deadline = current_budget()
         for index in range(MAX_TURN_ROUNDS):
             if cancel_event.is_set():
                 break
             if index:
                 if feedback is None or self.memory.has_user_messages_after(context.stream.id, batch[-1].message_id):
+                    break
+                if deadline is not None and not deadline.begin_review():
                     break
                 sink = _TurnSink(
                     context=context, cancel_event=cancel_event, turn=turn,
@@ -3522,6 +3560,10 @@ class ChatService(
                     sender, render_params, allow_wait=allow_wait and index == 0,
                     control=control, feedback=feedback, exchange=exchange,
                 )
+            except asyncio.CancelledError:
+                if index and deadline is not None and deadline.timer.expired():
+                    self._finish_acted_turn(context, first_sink, turn)
+                raise
             except Exception:
                 # 首次发言已经生效，后续调用异常仍须完成它的结算，再由外层报告异常。
                 if index:
@@ -3922,6 +3964,10 @@ class ChatService(
             if exc.kind == 'aborted' and (control.interrupted or feedback is not None and cancel_event.is_set()):
                 return _RoundResult('paused')
             raise
+        # 生成结束后保护真实动作及回执。若还需复核，将按原截止时间重新计时。
+        deadline = current_budget()
+        if deadline is not None:
+            deadline.before_delivery()
         if feedback is not None:
             if cancel_event.is_set() or self.memory.has_user_messages_after(context.stream.id, frame.message_watermark):
                 self._mark_stage(context, REPLIED, '已收到新消息，结束补充', turn_id=turn)
