@@ -52,6 +52,7 @@ async def test_cancelled_consumer_leaves_shared_vector_and_exit_reaps_prefetch(d
         finally:
             finished.set()
 
+    monkeypatch.setattr(chat._vector, '_client', Mock())
     monkeypatch.setattr(chat._vector, 'embed_query', compute)
     async with turn_budget(5000) as budget, turn_retrieval(budget, 3000) as retrieval:
         task = retrieval.start(chat._vector, '测试')
@@ -83,6 +84,7 @@ async def test_mandatory_reply_starts_embedding_with_planner_and_limits_wait(db,
     broker = _Broker()
     chat = _tool_chat(db, Planner([_reply_call('说清时间')]), _Replyer(), broker)
     chat._cfg.conversation_agent.retrieval_timeout_ms = 100
+    monkeypatch.setattr(chat._vector, '_client', Mock())
     monkeypatch.setattr(chat._vector, 'embed_query', embed)
     ctx = _group_member(chat._registry, '97531', '小李')
     await chat.send(InboundMessage(text='什么时候见面？', context=ctx, mentioned_me=True))
@@ -94,6 +96,7 @@ async def test_discretionary_silence_never_requests_embedding(db, monkeypatch):
     planner = _Planner([_call('silent', mind='在聊别的事情', reasons=['others_conversation'])])
     chat = _tool_chat(db, planner, _Replyer())
     embed = AsyncMock()
+    monkeypatch.setattr(chat._vector, '_client', Mock())
     monkeypatch.setattr(chat._vector, 'embed_query', embed)
     ctx = _group_member(chat._registry, '97531', '小李')
     await chat.send(InboundMessage(text='月璃在吗', context=ctx, name_mentioned=True))

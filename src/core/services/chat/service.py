@@ -894,7 +894,8 @@ class ChatService(
         副作用：向量服务启用时发起一次 embedding 请求。
         """
         retrieval = current_retrieval()
-        if retrieval is None:
+        if retrieval is None or not self._vector.enabled:
+            # 未装配向量客户端时保持同步完成，不创建空任务或插入额外的调度点。
             return await self._vector.embed_query(text)
         # 认知工具有独立超时。一个等待者被取消时，其他等待者仍可取得同一向量。
         return await asyncio.shield(retrieval.start(self._vector, text))
@@ -3712,7 +3713,8 @@ class ChatService(
         # 只有已经确定必须回复的首轮才提前计算向量。可沉默的群聊等动作确认，
         # 权限过滤和事实强化仍在目标确定之后进行，复核复用同一查询。
         retrieval = current_retrieval()
-        if retrieval is not None and self._split_replyer and feedback is None and frame.disposition == 'force':
+        if (retrieval is not None and self._vector.enabled and self._split_replyer
+                and feedback is None and frame.disposition == 'force'):
             retrieval.start(self._vector, prepared.query)
         protocol_text = self._render_agent_protocol(frame, protocol_batch, context, priority_ids, budget=budget)
         capabilities = ReplyContext(
