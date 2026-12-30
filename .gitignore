@@ -2,6 +2,10 @@
 .env
 .env.*
 !.env.example
+*.local.yaml
+*.local.yml
+*.local.toml
+settings.local.py
 
 node_modules/
 dist/
@@ -99,6 +103,7 @@ __pycache__/
 .cursor/
 .aider*
 .copilot/
+.codex/
 .mimosa/
 .scrape/
 
