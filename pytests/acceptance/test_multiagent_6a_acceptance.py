@@ -340,9 +340,10 @@ def test_reply_length_template_mapping_has_single_declaration() -> None:
         # 三个正文哈希仍保持原值。
         # 同步更新事实纪律与篇幅模板，固定三种模式的完整渲染文本和模板指纹。
         # 去除身份行的直角引号，明确日常聊天的引号与圆括号用法。
-        (None, '89b75334cff52ae851d3536beed91ee458c6917c9a94b2b565ed7c5b9fcfbb3b', 'b7408971'),
-        ('brief', '993b38682c52670c80bb44bd8fd40535096149c2735a1c04a627f26643fffa39', 'c8aeb6aa'),
-        ('long', '354f6b3bf319eece1228d17b7c79bedee561ce28bcfd8c8ea4b2538135a07e3f', '45abf533'),
+        # 增加日常聊天的破折号约束，精简标点和输出格式说明，保留原有字符上限。
+        (None, 'f7e70fdaffc25296cab34b85f6bc831022ef42af194ea8e8763cb9fee5fc87af', 'eeabbe03'),
+        ('brief', '329d0690dd1029a1d6c2cfbf43e78bb2362dda5e49e93a03f314cb5f8de7f157', 'fba16f0b'),
+        ('long', 'c16cab17efca79f7c13d19b97edbba6ddbdeda30fdcad476dd64043cc38ca3fa', 'f4932b40'),
     ),
 )
 def test_k_cleanup_keeps_prompt_text_and_hash_identical(
@@ -365,6 +366,7 @@ def test_k_cleanup_keeps_prompt_text_and_hash_identical(
         else ()
     )
 
+    assert '日常聊天不用破折号，停顿用逗号' in prompt
     assert '不用直角引号' in prompt and '空括号（）' in prompt
     assert '不补右括号' in prompt and '意会' in prompt
     assert sha256(prompt.encode('utf-8')).hexdigest() == expected_text_hash
