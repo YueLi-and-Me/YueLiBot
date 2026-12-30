@@ -13,7 +13,6 @@ from typing import Any
 import json
 import os
 import secrets
-import subprocess
 
 
 @dataclass(frozen=True)
@@ -48,8 +47,8 @@ def create_backend_runtime(data_dir: Path, port: int) -> BackendRuntime:
     :return: 包含端口和 64 个十六进制字符认证 token 的 ``BackendRuntime``。
 
     :raises ValueError: 端口不在合法范围内。
-    :raises OSError: 运行时目录、临时文件或目标文件无法创建、写入、同步或替换。
-    :raises RuntimeError: 当前操作系统用户无法确定，或 Windows 权限限制失败。
+    :raises OSError: 无法确定当前用户、设置目录权限或完成运行时文件的原子写入。
+    :raises RuntimeError: Windows 安全描述符缺少访问控制列表。
 
     副作用：
         生成新的随机 token，创建并限制 ``runtime`` 目录权限，原子更新
@@ -176,39 +175,67 @@ def _restrict_runtime_directory(runtime_dir: Path) -> None:
 
     :param runtime_dir: 已存在的运行时目录路径。
 
-    :raises OSError: Unix 权限操作失败，或 Windows 查询当前用户 SID 的 Win32 调用失败。
-    :raises RuntimeError: ACL 命令返回失败。
+    :raises OSError: Unix 权限操作失败，或 Windows 查询用户、设置目录权限失败。
+    :raises RuntimeError: Windows 安全描述符缺少访问控制列表。
 
     副作用：
-        Unix 修改目录权限为 ``0700``；Windows 关闭继承并为当前用户授予递归完全控制。
+        Unix 修改目录权限为 ``0700``；Windows 仅授予当前用户完全控制，子项继承。
     """
     # Unix 使用目录权限；Windows 使用 ACL，避免把 token 保护逻辑混用到两套权限模型。
     if os.name != 'nt':
         os.chmod(runtime_dir, 0o700)
         return
 
-    identity = _current_user_sid()
-    # 关闭继承并只授予当前用户完全控制，防止父目录权限重新暴露 token 文件。
-    # 主体以 * 前缀的 SID 给出，绕开 icacls 的名称解析：裸用户名会被解析成同名的
-    # 计算机账户，导致目录对当前用户也不可访问，详见 _current_user_sid 的说明。
-    acl_result = subprocess.run(
-        [
-            'icacls',
-            str(runtime_dir),
-            '/inheritance:r',
-            '/grant:r',
-            f'*{identity}:(OI)(CI)F',
-            '/T',
-            '/C',
-        ],
-        capture_output=True,
-        encoding='utf-8',
-        errors='replace',
-        text=True,
-    )
-    if acl_result.returncode != 0:
-        detail = acl_result.stderr.strip() or acl_result.stdout.strip()
-        raise RuntimeError(f'限制后端 token 文件权限失败：{detail}')
+    from ctypes import wintypes
+
+    import ctypes
+
+    # 直接用进程 SID，避免同名计算机账户被误授权，详见 _current_user_sid。
+    # P 禁止继承父目录权限，OI/CI 让新建的临时文件及子目录继承当前用户的完全控制。
+    sddl = f'D:P(A;OICI;FA;;;{_current_user_sid()})'
+    advapi32 = ctypes.WinDLL('advapi32', use_last_error=True)
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    pointer = ctypes.c_void_p
+    advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(pointer), ctypes.POINTER(wintypes.DWORD),
+    ]
+    advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
+    advapi32.GetSecurityDescriptorDacl.argtypes = [
+        pointer, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(pointer), ctypes.POINTER(wintypes.BOOL),
+    ]
+    advapi32.GetSecurityDescriptorDacl.restype = wintypes.BOOL
+    advapi32.SetNamedSecurityInfoW.argtypes = [
+        wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, pointer, pointer, pointer, pointer,
+    ]
+    advapi32.SetNamedSecurityInfoW.restype = wintypes.DWORD
+    kernel32.LocalFree.argtypes = [pointer]
+    kernel32.LocalFree.restype = pointer
+
+    descriptor = pointer()
+    if not advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        sddl, 1, ctypes.byref(descriptor), None,
+    ):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        present, defaulted = wintypes.BOOL(), wintypes.BOOL()
+        dacl = pointer()
+        if not advapi32.GetSecurityDescriptorDacl(
+            descriptor, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted),
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        # 空指针会放开所有访问。描述符异常时必须在写入任何凭据之前中止。
+        if not present.value or not dacl.value:
+            raise RuntimeError('后端运行时目录缺少访问控制列表')
+        se_file_object = 1
+        protected_dacl = 0x80000000 | 0x00000004  # PROTECTED_DACL_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
+        error = advapi32.SetNamedSecurityInfoW(
+            str(runtime_dir), se_file_object, protected_dacl, None, None, dacl, None,
+        )
+        if error:
+            raise ctypes.WinError(error)
+    finally:
+        # DACL 指向描述符内部，只释放由转换函数分配的描述符。
+        kernel32.LocalFree(descriptor)
 
 
 def read_backend_runtime(runtime_path: Path) -> BackendRuntime:

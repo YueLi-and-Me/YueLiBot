@@ -14,6 +14,7 @@ import shutil
 import stat
 
 from src.core.api.auth import token_manager
+from src.core.runtime import backend_runtime
 from src.core.runtime.backend_runtime import create_backend_runtime, read_backend_runtime
 
 
@@ -60,3 +61,15 @@ def test_windows_runtime_directory_stays_deletable(tmp_path: Path) -> None:
 
     shutil.rmtree(runtime_dir)
     assert not runtime_dir.exists()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='该用例验证 Windows ACL 行为')
+def test_windows_invalid_sid_prevents_token_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """权限设置失败时保留原有凭据，不能先写临时文件。"""
+    previous = create_backend_runtime(tmp_path, 7998)
+    monkeypatch.setattr(backend_runtime, '_current_user_sid', lambda: 'invalid-sid')
+    with pytest.raises(OSError):
+        create_backend_runtime(tmp_path, 7999)
+    runtime_dir = tmp_path / 'runtime'
+    assert read_backend_runtime(runtime_dir / 'backend.json') == previous
+    assert list(runtime_dir.glob('*.tmp')) == []
