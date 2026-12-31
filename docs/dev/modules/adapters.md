@@ -2,13 +2,22 @@
 
 每个子目录对应一个 QQ 适配器插件。插件读取自己的连接配置，调用协议库收发消息，并向后端报告协议端支持的功能。NapCat 和 SnowLuma 共用 `src/platforms/onebot11/` 中的协议实现。
 
-当前有两个适配器：
+## 维护和版本集成
+
+协议代码、插件、模板和相应的测试只在 [YueLi-Adapter](https://github.com/YueLi-and-Me/YueLi-Adapter) 修改。下述目录是主体安装后的布局。主体仓库仅提交版本锁及宿主侧契约测试，不要强制提交同步生成的文件。
+
+1. 在独立仓库完成变更并发布。适配器发布不会自动改变线上主体。
+2. 在主体根目录执行 `uv run python scripts/adapter.py --pin 0.2.1`，将示例版本替换为目标版本。核对输出的 SHA256 与该版本 GitHub Release 附件的摘要一致。审查 `adapter.lock.json` 中的版本和文件变化。
+3. 用 `uv run python scripts/adapter.py --check` 离线校验，运行主体全量测试后提交版本锁。回退时恢复旧锁，再运行 `uv run python scripts/adapter.py`。
+4. 主体 CI 从公开发布包重建并检查版本。发版流水线用相同脚本将锁定文件加入主体源码附件，保留原有配置路径和启动方式。
+
+## 入口
 
 - `adapters/yueli-napcat-adapter/`：连接 NapCat 协议端。
 - `adapters/yueli-snowluma-adapter/`：连接 SnowLuma 提供的 OneBot 11 正向
   WebSocket 协议端。
 
-NapCat 与 SnowLuma 是用户需要自行安装的外部组件，本仓库只提供对接它们的插件。
+NapCat 与 SnowLuma 是用户需要自行安装的外部组件，负责 QQ 登录和正向 WebSocket 服务。
 
 ## 目录内容
 

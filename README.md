@@ -23,7 +23,7 @@
 
 你可以在 Windows 或 Linux 上运行月璃，通过浏览器管理配置和查看对话记录。桌宠已移至独立项目 YueLiPet，暂停维护。主体的安装包和构建产物不包含桌宠。
 
-从 0.3.1 升级到 0.3.2 前，请先关闭旧桌宠和后端，按[升级与回退](https://docs.yuelibot.org/manual/deployment/upgrade/)备份配置、插件与数据。两个 QQ 适配器已包含在主体源码包中，随主体一起更新。
+从 0.3.1 升级到 0.3.2 前，请先关闭旧桌宠和后端，按[升级与回退](https://docs.yuelibot.org/manual/deployment/upgrade/)备份配置、插件与数据。QQ 协议实现统一在 [YueLi-Adapter](https://github.com/YueLi-and-Me/YueLi-Adapter) 维护。主体用 `adapter.lock.json` 固定配套版本，正式发布的源码包已包含相应文件。
 
 ## 快速开始
 
@@ -33,6 +33,7 @@
 
 ```bash
 uv sync
+uv run python scripts/adapter.py
 npm ci
 npm run build
 uv run bot.py
@@ -45,6 +46,8 @@ uv run bot.py
 ## 接入 QQ
 
 先安装 [NapCat](https://github.com/NapNeko/NapCatQQ) 或 [SnowLuma](https://github.com/SnowLuma/SnowLuma)，用单独的 QQ 账号登录。按[接入说明](https://docs.yuelibot.org/manual/adapters/)连接协议端，再设置[群聊和私聊名单](https://docs.yuelibot.org/manual/adapters/scope/)。
+
+在协议端扫码登录，开启正向 WebSocket。月璃只需要协议端访问令牌和账号配置。使用适配器 0.2.1 及以上版本时，可在主体根目录执行 `uv run python -m src.platforms.onebot11.login` 核对连接、账号和在线状态。该命令不发送消息。
 
 > [!WARNING]
 > 使用第三方协议端有账号受限或封禁的风险。请阅读 [用户协议](AGREEMENT.md)，不要用自己的主号登录机器人。

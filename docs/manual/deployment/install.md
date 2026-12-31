@@ -41,9 +41,12 @@ cd YueLiBot
 
 ```bash
 uv sync         # 后端依赖
+uv run python scripts/adapter.py  # 有 adapter.lock.json 的版本，按锁同步 QQ 适配器
 npm ci          # 前端依赖
 npm run build   # 构建管理面板，产物在 out/webui/
 ```
+
+正式版请优先下载名称以 `-source.zip` 结尾的附件，已配齐适配器。Git 检出或 GitHub 自动生成的源码快照首次同步时需要访问 GitHub。使用 v0.3.2 及更早的源码时，跳过适配器同步命令。
 
 ## 第一次启动
 
