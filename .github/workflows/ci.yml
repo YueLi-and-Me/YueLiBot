@@ -36,13 +36,23 @@ jobs:
       # chart extra 装 matplotlib：不装则 /inst 的出图路径只跑退化分支，
       # 绿灯就失去意义。
       - run: uv sync --extra dev --extra chart
-      - run: uv run pytest -q
+      - name: 同步锁定的适配器并演练离线源码打包
+        run: |
+          git archive --format=zip --prefix=yueli/ -o source.zip HEAD
+          uv run python scripts/adapter.py --bundle source.zip
+          uv run python scripts/adapter.py --check
+      - run: uv run --frozen --extra dev --extra chart python -m pytest -q
 
   frontend:
     name: vitest + tsc
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: 为适配器接口测试准备锁定版本
+        run: python scripts/adapter.py
       - uses: actions/setup-node@v7
         with:
           node-version: '22'

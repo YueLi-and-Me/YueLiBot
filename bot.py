@@ -12,7 +12,12 @@ YueLiBot Python 后端入口。
 Python 生成运行时 token 并写入 data/runtime/backend.json，外壳只读它来连接。
 """
 
-from src.main import main
-
 if __name__ == "__main__":
+    # 主体初始化配置时就会导入协议模型，必须先完成版本校验。
+    # 官方源码包已配齐文件，正常启动只读本地，不需要访问 GitHub。
+    from scripts.adapter import sync
+
+    sync()
+    from src.main import main
+
     main()
