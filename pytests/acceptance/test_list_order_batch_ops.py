@@ -158,11 +158,11 @@ def test_expression_rows_expose_learning_provenance(db: sqlite3.Connection) -> N
         "INSERT INTO expressions (situation, style, reading, quote, stream_id,"
         " use_count, learn_count, source, created_at, checked)"
         " VALUES ('朋友抱怨赖床时', '用「被闹钟绑架」接话', '把赖床说成闹钟看守，是夸张',"
-        " '我的闹钟更是／堪比门神', NULL, 2, 3, '测试', 2_000, 1)"
+        " '我的闹钟更是／堪比门神', NULL, 2, 3, '测试', 2000, 1)"
     )
     db.execute(
         "INSERT INTO expressions (situation, style, stream_id, use_count, source,"
-        " created_at, checked) VALUES ('旧情境', '旧说法', NULL, 1, '迁移存量', 1_000, 1)"
+        " created_at, checked) VALUES ('旧情境', '旧说法', NULL, 1, '迁移存量', 1000, 1)"
     )
     db.commit()
     client = _client()
